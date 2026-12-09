@@ -1,0 +1,28 @@
+{
+  "name": "@launchpad/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "node --env-file-if-exists=../../.env dist/index.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsdown"
+  },
+  "devDependencies": {
+    "@types/dockerode": "^4.0.2",
+    "tsdown": "^0.23.7",
+    "tsx": "^4.23.15"
+  },
+  "dependencies": {
+    "@launchpad/db": "workspace:*",
+    "@launchpad/shared": "workspace:*",
+    "bullmq": "^6.7.10",
+    "dockerode": "^5.0.1",
+    "drizzle-orm": "^0.45.4",
+    "ioredis": "^6.1.0",
+    "postgres": "^4.1.1",
+    "zod": "^4.6.7"
+  }
+}

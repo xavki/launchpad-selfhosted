@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Permisos mínimos: el CI solo necesita leer el código.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci (${{ matrix.arch }})
+    # Dos jobs: x64 y ARM64. El de ARM64 corre en la misma arquitectura que la VM de Oracle
+    # (Ampere), así detectamos dependencias nativas sin binario linux-arm64 antes de desplegar.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Los tests del worker construyen y ejecutan imágenes reales, con un Caddy real (Fase 3).
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: launchpad
+          POSTGRES_PASSWORD: launchpad_ci
+          POSTGRES_DB: launchpad_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U launchpad -d launchpad_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      # Cola de builds y streams de logs (tests de la API y del worker).
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL_TEST: postgres://launchpad:launchpad_ci@127.0.0.1:5432/launchpad_test
+      REDIS_URL_TEST: redis://127.0.0.1:6379/1
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Usa la versión de pnpm fijada en "packageManager" del package.json raíz.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      # El lint no depende de la arquitectura: basta con ejecutarlo una vez.
+      - name: Lint (ESLint + Prettier)
+        if: matrix.arch == 'x64'
+        run: pnpm lint
+
+      # Los tests del worker necesitan Docker con el plugin buildx. Si el runner no lo trae,
+      # mejor fallar aquí con un mensaje claro que a mitad de los tests.
+      - name: Docker y buildx disponibles
+        run: docker version && docker buildx version
+
+      # Imagen de Caddy de Launchpad (con el módulo DNS de Cloudflare) en la arquitectura del runner:
+      # comprueba que compila en amd64 y en arm64 y que las tres plantillas (local, staging,
+      # production) son válidas. El token es FICTICIO (solo formato): no se pide ningún certificado.
+      - name: Imagen de Caddy y plantillas
+        run: |
+          node infra/caddy/generate-templates.mjs --check
+          docker build -t launchpad-caddy:test infra/caddy
+          docker run --rm --entrypoint caddy launchpad-caddy:test version
+          docker run --rm --entrypoint caddy launchpad-caddy:test list-modules | grep -x dns.providers.cloudflare
+          for mode in local staging production; do
+            docker run --rm -e LP_TLS_MODE=$mode -e LP_BASE_DOMAIN=example.com \
+              -e LP_ADMIN_LISTEN=10.201.0.2:2019 -e LP_PANEL_API=api:4000 -e LP_PANEL_WEB=web:80 \
+              -e LP_ACME_EMAIL=ci@example.com \
+              -e CLOUDFLARE_API_TOKEN=ci-formato-valido-no-es-un-token-real-0000 \
+              launchpad-caddy:test validate
+          done
+          # LP_HTTPS_PORT (Fase 8a): el 443 no siempre está libre en la VM de destino.
+          docker run --rm -e LP_TLS_MODE=production -e LP_BASE_DOMAIN=example.com \
+            -e LP_ADMIN_LISTEN=10.201.0.2:2019 -e LP_PANEL_API=api:4000 -e LP_PANEL_WEB=web:80 \
+            -e LP_ACME_EMAIL=ci@example.com -e LP_HTTPS_PORT=8443 \
+            -e CLOUDFLARE_API_TOKEN=ci-formato-valido-no-es-un-token-real-0000 \
+            launchpad-caddy:test validate
+
+      # Imágenes de producción (Fase 8a) en la arquitectura del runner: api, worker y el panel.
+      # Confirman que los Dockerfiles compilan y que las imágenes arrancan de verdad (no solo que
+      # `pnpm build` no falla): un fallo real al ejecutar `node dist/index.mjs` en la imagen de la
+      # API (una subruta de @launchpad/shared sin empaquetar) solo apareció al probar esto.
+      - name: Imágenes de producción (api, worker, web)
+        run: |
+          docker buildx build --load -f apps/api/Dockerfile -t launchpad-api:test .
+          docker buildx build --load -f apps/worker/Dockerfile -t launchpad-worker:test .
+          docker buildx build --load -f apps/web/Dockerfile -t launchpad-web:test .
+
+          # Migraciones de producción (node, sin drizzle-kit): contra el Postgres real de este job.
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL_TEST" \
+            launchpad-api:test node db/dist/migrate.mjs
+
+          # api: arranca de verdad (Postgres/Redis reales de los "services" de este job) y responde.
+          # MASTER_KEY real (32 bytes aleatorios): una cadena de pega sin ese formato hace que
+          # loadEnv rechace la configuración y el contenedor salga al momento, antes de escuchar
+          # (detectado así: 20 reintentos fallando contra un contenedor que ya no existía).
+          docker run -d --name lp-api-ci --network host \
+            -e NODE_ENV=production -e API_HOST=127.0.0.1 -e API_PORT=4000 \
+            -e DATABASE_URL="$DATABASE_URL_TEST" -e REDIS_URL="$REDIS_URL_TEST" \
+            -e WEB_ORIGIN=https://launchpad.example.com -e PUBLIC_BASE_URL=https://example.com \
+            -e BASE_DOMAIN=example.com -e CADDY_ADMIN_URL=http://10.201.0.2:2019 \
+            -e CADDY_CONTAINER=launchpad-caddy -e TRUST_PROXY=10.201.0.2 \
+            -e MASTER_KEY="$(openssl rand -base64 32)" \
+            launchpad-api:test
+          ok=
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:4000/api/health >/dev/null && { ok=1; break; }
+            sleep 1
+          done
+          # Los logs y el estado del contenedor, SIEMPRE, antes de cualquier comando que pueda
+          # abortar el script (set -e de GitHub Actions): si no, un fallo aquí queda sin depurar
+          # (ya pasó una vez).
+          docker ps -a --filter name=lp-api-ci
+          docker logs lp-api-ci
+          docker rm -f lp-api-ci
+          [ -n "$ok" ] || { echo "la API no respondió a tiempo"; exit 1; }
+
+          # worker: necesita git y el CLI de docker con buildx (ver src/git.ts y docker-build.ts).
+          docker run --rm launchpad-worker:test git --version
+          docker run --rm launchpad-worker:test docker buildx version
+
+          # worker: CPU/RAM reales del runner con /proc montado de solo lectura (Fase 8a), frente a
+          # lo que ve el propio contenedor sin montarlo (aproximado). Falla también si la cifra es 0
+          # (un regex roto que "no encuentra nada" no debe pasar por un falso OK).
+          docker run --rm -v /proc:/host/proc:ro -e HOST_PROC_PATH=/host/proc --entrypoint node \
+            launchpad-worker:test -e "
+              const fs = require('node:fs');
+              const kb = (t, l) => Number((t.match(new RegExp('^'+l+':[ \t]*([0-9]+)[ \t]*kB','m'))||[])[1] || 0);
+              const real = kb(fs.readFileSync('/proc/meminfo', 'utf8'), 'MemTotal');
+              const viaMount = kb(fs.readFileSync(process.env.HOST_PROC_PATH + '/meminfo', 'utf8'), 'MemTotal');
+              console.log('MemTotal real:', real, 'kB; vía HOST_PROC_PATH:', viaMount, 'kB');
+              if (real === 0 || real !== viaMount) throw new Error('no coincide con el /proc real del runner');
+            "
+
+          # web: estáticos de Vite servidos con Caddy, con la caída a index.html de una SPA.
+          docker run -d --name lp-web-ci --network host launchpad-web:test
+          sleep 1
+          curl -sf -o /dev/null -w 'web / -> %{http_code}\n' http://127.0.0.1:80/
+          curl -sf -o /dev/null -w 'web /ruta-de-react-router -> %{http_code}\n' http://127.0.0.1:80/proyectos/algo
+          docker rm -f lp-web-ci
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

@@ -1,0 +1,34 @@
+{
+  "name": "@launchpad/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "node --env-file-if-exists=../../.env dist/index.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsdown",
+    "admin:create": "tsx --env-file-if-exists=../../.env src/scripts/create-admin.ts",
+    "webhook:send": "tsx src/scripts/send-webhook.ts",
+    "keys:rotate": "tsx --env-file-if-exists=../../.env src/scripts/rotate-keys.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/rate-limit": "^11.3.0",
+    "@launchpad/db": "workspace:*",
+    "@launchpad/shared": "workspace:*",
+    "@node-rs/argon2": "^2.2.2",
+    "bullmq": "^6.7.10",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "ioredis": "^6.1.0",
+    "postgres": "^4.1.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsdown": "^0.23.7",
+    "tsx": "^4.23.15"
+  }
+}

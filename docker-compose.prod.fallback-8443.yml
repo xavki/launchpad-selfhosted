@@ -1,0 +1,7 @@
+# Opcional y temporal: Caddy publica además el 8443 como vuelta atrás mientras se verifica un cambio del puerto
+# HTTPS (por ejemplo, al pasar al 443). Se usa junto al compose de producción y se retira al terminar:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.prod.fallback-8443.yml up -d caddy
+services:
+  caddy:
+    ports:
+      - '8443:${LP_HTTPS_PORT:-443}'

@@ -1,0 +1,7 @@
+:80 {
+	root * /srv
+	encode gzip
+	# SPA con rutas del lado del cliente (react-router): lo que no sea un fichero real cae a index.html.
+	try_files {path} /index.html
+	file_server
+}

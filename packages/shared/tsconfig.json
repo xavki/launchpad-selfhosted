@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // Tipos de Node solo por src/crypto.ts (subruta @launchpad/shared/crypto, que el panel no importa).
+  "compilerOptions": { "types": ["node"] },
+  "include": ["src"]
+}

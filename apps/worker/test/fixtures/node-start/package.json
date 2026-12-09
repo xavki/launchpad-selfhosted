@@ -1,0 +1,7 @@
+{
+  "name": "node-start-fixture",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  }
+}

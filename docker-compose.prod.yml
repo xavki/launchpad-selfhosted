@@ -1,0 +1,181 @@
+# Fase 8a: compose de producción (VM de Oracle). Diferencias con docker-compose.dev.yml:
+# - Sin el puente `caddy-admin` (solo desarrollo: en producción el worker llega a la Admin API de
+#   Caddy directamente por la red de control) y sin publicar el 2019.
+# - Caddy publica solo LP_HTTPS_PORT (443 por defecto) en todas las interfaces (en dev, 80/443 solo
+#   en 127.0.0.1). Nunca publica el 80: la redirección automática está desactivada (DNS-01 no la
+#   necesita) y, si el 443 no está libre, el 80 tampoco tiene por qué estarlo (puede ser de otro
+#   servicio de la VM).
+# - LP_TLS_MODE configurable (LP_TLS_MODE, por defecto production): primero staging en la VM real
+#   (docs/deploy.md §2), para no gastar los límites de Let's Encrypt, y solo después production.
+# - API, worker y el panel corren como contenedores propios (en dev corren en el host con `pnpm dev`).
+# - Postgres y Redis no publican ningún puerto: solo son alcanzables desde la red `lp-data`.
+# - Los secretos (MASTER_KEY, CLOUDFLARE_API_TOKEN, contraseñas...) llegan por `env_file`, nunca
+#   horneados en una imagen ni como build-arg.
+name: launchpad
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: launchpad
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: launchpad
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U launchpad -d launchpad']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [lp-data]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [lp-data]
+    restart: unless-stopped
+
+  # El mismo Caddy de desarrollo (con el módulo DNS de Cloudflare para el DNS-01 de producción).
+  caddy:
+    build:
+      context: ./infra/caddy
+    image: launchpad-caddy:prod
+    container_name: launchpad-caddy
+    depends_on: [api]
+    environment:
+      # staging primero (Fase 8a): para probar el certificado sin gastar límites de producción.
+      # Cambia LP_TLS_MODE=staging a production en el .env y "docker compose up -d --build caddy".
+      LP_TLS_MODE: ${LP_TLS_MODE:-production}
+      LP_BASE_DOMAIN: ${LP_BASE_DOMAIN}
+      # Admin API SOLO en la IP de Caddy en la red de control (nunca en las redes de las apps).
+      LP_ADMIN_LISTEN: 10.201.0.2:2019
+      LP_PANEL_API: api:4000
+      LP_PANEL_WEB: web:80
+      LP_ACME_EMAIL: ${LP_ACME_EMAIL}
+      LP_HTTPS_PORT: ${LP_HTTPS_PORT:-443}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN}
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      # LP_HTTPS_BIND: en la VM, su IP privada (10.0.0.10). Con 0.0.0.0 y el 443, el contenedor no puede
+      # arrancar si tailscaled (que arranca antes que Docker) ya escucha en <IP de Tailscale>:443.
+      - '${LP_HTTPS_BIND:-0.0.0.0}:${LP_HTTPS_PORT:-443}:${LP_HTTPS_PORT:-443}'
+    networks:
+      lp-control:
+        ipv4_address: 10.201.0.2
+        gw_priority: 100
+    volumes:
+      - caddydata:/data
+    restart: unless-stopped
+
+  # Panel: estáticos de Vite servidos con Caddy (sin TLS propia; Caddy principal es quien da la cara).
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: launchpad-web:prod
+    networks: [lp-control]
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: launchpad-api:prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      # La única IP de la que la API acepta X-Forwarded-For: la de Caddy en la red de control.
+      TRUST_PROXY: 10.201.0.2
+      # Deben coincidir exactamente con los montajes de abajo (y con los del worker): si no, cada
+      # uno escribiría en su propio /tmp efímero del contenedor, sin tocar el volumen persistente.
+      BACKUPS_DIR: /var/lib/launchpad/backups
+      IMPORTS_DIR: /var/lib/launchpad/imports
+    networks: [lp-control, lp-data]
+    volumes:
+      # Solo lectura: la API nunca escribe copias ni dumps, solo los lee para ofrecer su descarga.
+      - lp-backups:/var/lib/launchpad/backups:ro
+      - lp-imports:/var/lib/launchpad/imports
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: launchpad-worker:prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      # Deben coincidir exactamente con los montajes de abajo (y con los de la api).
+      BACKUPS_DIR: /var/lib/launchpad/backups
+      IMPORTS_DIR: /var/lib/launchpad/imports
+      BUILD_ROOT: /var/lib/launchpad/builds
+      # CPU, RAM y disco REALES de la VM en la página «Servidor» (Fase 8a), no los del propio
+      # contenedor. Sin esto, el worker sigue viendo lo suyo (aproximado; ver docs/security.md).
+      HOST_PROC_PATH: /host/proc
+      HOST_DISK_PATH: /host/diskprobe
+    networks: [lp-control, lp-data]
+    volumes:
+      # El único proceso con el socket de Docker (api/worker nunca lo comparten con las apps).
+      - /var/run/docker.sock:/var/run/docker.sock
+      - lp-backups:/var/lib/launchpad/backups
+      - lp-imports:/var/lib/launchpad/imports
+      - lp-builds:/var/lib/launchpad/builds
+      # Solo los ficheros de /proc que se leen (nunca /proc entero: expondría los metadatos de
+      # TODOS los procesos del host, no solo los del worker). De solo lectura.
+      - /proc/meminfo:/host/proc/meminfo:ro
+      - /proc/loadavg:/host/proc/loadavg:ro
+      - /proc/stat:/host/proc/stat:ro
+      - /proc/uptime:/host/proc/uptime:ro
+      # Disco: NUNCA la raíz del host completa (se podría leer cualquier fichero, incluidos los
+      # .env de Nebula, servicio-b o n8n). Una carpeta propia, vacía, en el mismo sistema de ficheros:
+      # `statfs` da el total/libre del sistema de ficheros que la contiene, no de la carpeta en sí,
+      # así que esta carpeta vacía ya basta para medir el disco real de la VM (comprobado: el total
+      # y el libre coinciden con los de la raíz, con `statfs` directamente). Se crea antes de este
+      # compose: `sudo mkdir -p /var/lib/launchpad/diskprobe` (ver docs/deploy.md).
+      - /var/lib/launchpad/diskprobe:/host/diskprobe:ro
+    restart: unless-stopped
+
+networks:
+  # Caddy (10.201.0.2), la API y el worker. Ninguna app desplegada se conecta aquí.
+  lp-control:
+    name: lp-control
+    ipam:
+      config:
+        - subnet: 10.201.0.0/24
+          gateway: 10.201.0.1
+          # Las IPs dinámicas (api, worker, web) salen solo de .128-.255. Sin esto, el primero que arranca
+          # puede quedarse la 10.201.0.2 fija de Caddy, y Caddy falla con "Address already in use" (pasó en
+          # la VM: web se quedó la .2). Las IPs fijas, como la de Caddy, van fuera de este rango.
+          ip_range: 10.201.0.128/25
+  # Postgres y Redis propios de Launchpad. Ninguna app desplegada se conecta aquí tampoco.
+  lp-data:
+    name: lp-data
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  lp-backups:
+  lp-imports:
+  lp-builds:

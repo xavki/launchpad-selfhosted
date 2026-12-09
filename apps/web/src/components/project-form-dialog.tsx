@@ -1,0 +1,378 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import {
+  createProjectSchema,
+  RELEASE_TIMEOUT_DEFAULT,
+  type DeployStrategy,
+  type Project,
+} from '@launchpad/shared';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { api, ApiClientError, errorMessage } from '@/lib/api';
+import { STRATEGY_LABELS } from '@/lib/format';
+import { cn } from '@/lib/utils';
+
+type BasicField = 'name' | 'repoUrl' | 'branch' | 'subdomain' | 'port' | 'healthcheckPath';
+// Fase 9: configuración de apps completas (multi-stage, migraciones, límites y estrategia).
+type AdvancedField =
+  | 'buildTarget'
+  | 'releaseTarget'
+  | 'releaseCommand'
+  | 'releaseTimeoutSeconds'
+  | 'cpus'
+  | 'memoryMb'
+  | 'deployStrategy';
+type FieldName = BasicField | AdvancedField;
+type FieldErrors = Partial<Record<FieldName, string>>;
+
+interface FieldDef<T extends FieldName> {
+  name: T;
+  label: string;
+  placeholder: string;
+  hint?: string;
+}
+
+const FIELDS: FieldDef<BasicField>[] = [
+  { name: 'name', label: 'Nombre', placeholder: 'mi-app', hint: 'Minúsculas, números y guiones' },
+  {
+    name: 'repoUrl',
+    label: 'Repositorio de GitHub',
+    placeholder: 'https://github.com/usuario/repo',
+  },
+  { name: 'branch', label: 'Rama', placeholder: 'main' },
+  { name: 'subdomain', label: 'Subdominio', placeholder: 'mi-app' },
+  {
+    name: 'port',
+    label: 'Puerto interno',
+    placeholder: '3000',
+    hint: 'Puerto en el que escucha tu app (un cambio se aplica en el siguiente deploy)',
+  },
+  {
+    name: 'healthcheckPath',
+    label: 'Ruta del healthcheck',
+    placeholder: '/',
+    hint: 'Debe responder 2xx/3xx antes de recibir tráfico (apps sin Dockerfile propio)',
+  },
+];
+
+const ADVANCED_FIELDS: FieldDef<Exclude<AdvancedField, 'releaseCommand' | 'deployStrategy'>>[] = [
+  {
+    name: 'buildTarget',
+    label: 'Etapa del Dockerfile (build target)',
+    placeholder: 'web',
+    hint: 'Solo con Dockerfile propio multi-stage. Vacío = la última etapa. Se aplica en el siguiente deploy.',
+  },
+  {
+    name: 'releaseTarget',
+    label: 'Etapa de la imagen de release',
+    placeholder: 'migrate',
+    hint: 'Se construye del mismo commit. Vacío = el release usa la imagen de la app.',
+  },
+  {
+    name: 'releaseTimeoutSeconds',
+    label: 'Timeout del release (s)',
+    placeholder: String(RELEASE_TIMEOUT_DEFAULT),
+  },
+  {
+    name: 'cpus',
+    label: 'CPU',
+    placeholder: 'por defecto',
+    hint: 'Entre 0,1 y 4 (y el tope de la VM). Vacío = el valor por defecto.',
+  },
+  {
+    name: 'memoryMb',
+    label: 'RAM (MB)',
+    placeholder: 'por defecto',
+    hint: 'Entre 64 y 8192 (y el tope de la VM). Vacío = el valor por defecto.',
+  },
+];
+
+const CONTROL_CLASS =
+  'w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30';
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  // Si se pasa un proyecto, el diálogo funciona en modo edición.
+  project?: Project;
+}
+
+export function ProjectFormDialog({ open, onOpenChange, project }: Props) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        {/* Se monta de nuevo en cada apertura, así el formulario siempre parte de los valores actuales. */}
+        {open && <ProjectForm project={project} onDone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Un argumento por línea (sin shell): las líneas vacías se ignoran; sin ninguna, no hay comando.
+export function parseReleaseCommand(text: string): string[] | null {
+  const args = text
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim() !== '');
+  return args.length > 0 ? args : null;
+}
+
+function optionalNumber(text: string): number | null {
+  const value = text.trim().replace(',', '.');
+  return value === '' ? null : Number(value);
+}
+
+function ProjectForm({ project, onDone }: { project?: Project; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [values, setValues] = useState<Record<Exclude<FieldName, 'deployStrategy'>, string>>({
+    name: project?.name ?? '',
+    repoUrl: project?.repoUrl ?? '',
+    branch: project?.branch ?? 'main',
+    subdomain: project?.subdomain ?? '',
+    port: String(project?.port ?? 3000),
+    healthcheckPath: project?.healthcheckPath ?? '/',
+    buildTarget: project?.buildTarget ?? '',
+    releaseTarget: project?.releaseTarget ?? '',
+    releaseCommand: project?.releaseCommand?.join('\n') ?? '',
+    releaseTimeoutSeconds: String(project?.releaseTimeoutSeconds ?? RELEASE_TIMEOUT_DEFAULT),
+    cpus: project?.cpus?.toString() ?? '',
+    memoryMb: project?.memoryMb?.toString() ?? '',
+  });
+  const [strategy, setStrategy] = useState<DeployStrategy>(
+    project?.deployStrategy ?? 'zero-downtime',
+  );
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const hasAdvanced =
+    project !== undefined &&
+    (project.buildTarget !== null ||
+      project.releaseTarget !== null ||
+      project.releaseCommand !== null ||
+      project.cpus !== null ||
+      project.memoryMb !== null ||
+      project.deployStrategy !== 'zero-downtime');
+
+  const save = useMutation({
+    mutationFn: (input: Parameters<typeof api.createProject>[0]) =>
+      project ? api.updateProject(project.id, input) : api.createProject(input),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      if (project) await queryClient.invalidateQueries({ queryKey: ['project', project.id] });
+      onDone();
+    },
+    onError: (error) => {
+      // Si el servidor devuelve errores por campo (400), los mostramos junto a cada input.
+      if (error instanceof ApiClientError && error.body.issues) {
+        setFieldErrors(issuesToFieldErrors(error.body.issues));
+      }
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    // Validamos en el navegador con el MISMO esquema Zod que usa la API (packages/shared).
+    const result = createProjectSchema.safeParse({
+      name: values.name,
+      repoUrl: values.repoUrl,
+      branch: values.branch,
+      subdomain: values.subdomain,
+      port: Number(values.port),
+      healthcheckPath: values.healthcheckPath,
+      buildTarget: values.buildTarget.trim() || null,
+      releaseTarget: values.releaseTarget.trim() || null,
+      releaseCommand: parseReleaseCommand(values.releaseCommand),
+      releaseTimeoutSeconds: Number(values.releaseTimeoutSeconds),
+      cpus: optionalNumber(values.cpus),
+      memoryMb: optionalNumber(values.memoryMb),
+      deployStrategy: strategy,
+    });
+    if (!result.success) {
+      setFieldErrors(
+        issuesToFieldErrors(
+          result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        ),
+      );
+      return;
+    }
+    setFieldErrors({});
+    save.mutate(result.data);
+  }
+
+  const generalError =
+    save.isError && !(save.error instanceof ApiClientError && save.error.body.issues)
+      ? errorMessage(save.error)
+      : null;
+
+  const set = (name: Exclude<FieldName, 'deployStrategy'>, value: string) =>
+    setValues((v) => ({ ...v, [name]: value }));
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <DialogHeader>
+        <DialogTitle>{project ? `Editar ${project.name}` : 'Nuevo proyecto'}</DialogTitle>
+        <DialogDescription>
+          El tipo de proyecto se detectará automáticamente al construirlo.
+        </DialogDescription>
+      </DialogHeader>
+
+      {FIELDS.map((field) => (
+        <TextField
+          key={field.name}
+          field={field}
+          type={field.name === 'port' ? 'number' : 'text'}
+          value={values[field.name]}
+          error={fieldErrors[field.name]}
+          onChange={(value) => set(field.name, value)}
+        />
+      ))}
+
+      <details className="space-y-4 rounded-md border px-3 py-2" open={hasAdvanced}>
+        <summary className="cursor-pointer text-sm font-medium">
+          Avanzado: apps completas (Dockerfile multi-stage, migraciones, límites)
+        </summary>
+        <div className="space-y-4 pt-3">
+          {ADVANCED_FIELDS.slice(0, 2).map((field) => (
+            <TextField
+              key={field.name}
+              field={field}
+              value={values[field.name]}
+              error={fieldErrors[field.name]}
+              onChange={(value) => set(field.name, value)}
+            />
+          ))}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="releaseCommand">Release command</Label>
+            <textarea
+              id="releaseCommand"
+              rows={3}
+              className={cn(CONTROL_CLASS, 'font-mono')}
+              placeholder={'node\ndist/migrate.js'}
+              value={values.releaseCommand}
+              onChange={(e) => set('releaseCommand', e.target.value)}
+              aria-invalid={fieldErrors.releaseCommand ? true : undefined}
+              aria-describedby="releaseCommand-help"
+            />
+            <p
+              id="releaseCommand-help"
+              className={cn(
+                'text-xs',
+                fieldErrors.releaseCommand ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {fieldErrors.releaseCommand ??
+                'Un argumento por línea, sin shell (sustituye al CMD de la imagen y respeta su ENTRYPOINT). Vacío con etapa de release = su CMD. Se ejecuta antes de cambiar el tráfico; si falla, la versión anterior sigue sirviendo. Ni el rollback ni «Aplicar» lo ejecutan.'}
+            </p>
+          </div>
+
+          {ADVANCED_FIELDS.slice(2).map((field) => (
+            <TextField
+              key={field.name}
+              field={field}
+              type={
+                field.name === 'releaseTimeoutSeconds' || field.name === 'memoryMb'
+                  ? 'number'
+                  : 'text'
+              }
+              value={values[field.name]}
+              error={fieldErrors[field.name]}
+              onChange={(value) => set(field.name, value)}
+            />
+          ))}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="deployStrategy">Estrategia de cambio de versión</Label>
+            <select
+              id="deployStrategy"
+              className={cn(CONTROL_CLASS, 'h-9')}
+              value={strategy}
+              onChange={(e) => setStrategy(e.target.value as DeployStrategy)}
+            >
+              {(Object.keys(STRATEGY_LABELS) as DeployStrategy[]).map((value) => (
+                <option key={value} value={value}>
+                  {STRATEGY_LABELS[value]}
+                </option>
+              ))}
+            </select>
+            <p className="text-muted-foreground text-xs">
+              {strategy === 'zero-downtime'
+                ? 'Sin corte: las dos versiones conviven unos segundos contra la misma BD, así que las migraciones deben ser compatibles con la versión anterior (primero añadir, quitar en un deploy posterior).'
+                : 'Corte breve: la versión anterior se para antes del release y del arranque de la nueva. Si algo falla antes del cambio de ruta, vuelve a arrancar.'}
+            </p>
+          </div>
+        </div>
+      </details>
+
+      {generalError && (
+        <p role="alert" className="text-destructive text-sm">
+          {generalError}
+        </p>
+      )}
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancelar
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending && <Loader2 className="animate-spin" />}
+          {project ? 'Guardar cambios' : 'Crear proyecto'}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function TextField({
+  field,
+  value,
+  error,
+  onChange,
+  type = 'text',
+}: {
+  field: FieldDef<FieldName>;
+  value: string;
+  error: string | undefined;
+  onChange: (value: string) => void;
+  type?: 'text' | 'number';
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={field.name}>{field.label}</Label>
+      <Input
+        id={field.name}
+        type={type}
+        placeholder={field.placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${field.name}-error` : undefined}
+      />
+      {error ? (
+        <p id={`${field.name}-error`} className="text-destructive text-xs">
+          {error}
+        </p>
+      ) : (
+        field.hint && <p className="text-muted-foreground text-xs">{field.hint}</p>
+      )}
+    </div>
+  );
+}
+
+function issuesToFieldErrors(issues: { path: string; message: string }[]): FieldErrors {
+  const errors: FieldErrors = {};
+  for (const issue of issues) {
+    // "releaseCommand.2" → el error va junto al campo del comando.
+    const field = issue.path.split('.')[0] as FieldName;
+    errors[field] ??= issue.message;
+  }
+  return errors;
+}

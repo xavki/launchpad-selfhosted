@@ -1,0 +1,13 @@
+# Contexto de build de apps/api/Dockerfile y apps/worker/Dockerfile (contexto = la raíz del repo,
+# porque son paquetes de un monorepo pnpm). infra/caddy tiene su propio contexto, más pequeño.
+node_modules
+**/dist
+**/coverage
+**/.vite
+**/playwright-report
+**/test-results
+.git
+*.log
+.env
+.env.*
+!.env.example

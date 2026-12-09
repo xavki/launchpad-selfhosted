@@ -1,0 +1,107 @@
+// Crea el administrador único desde la terminal.
+//
+//   pnpm --filter @launchpad/api admin:create            → pide usuario y contraseña
+//   pnpm --filter @launchpad/api admin:create --reset    → cambia la contraseña y cierra todas las sesiones
+//
+// La contraseña nunca se acepta como argumento (quedaría en el historial del shell y en `ps`).
+// Para automatizar se puede pasar por la variable de entorno ADMIN_PASSWORD.
+import { createInterface } from 'node:readline/promises';
+import { stdin, stdout } from 'node:process';
+import { eq } from 'drizzle-orm';
+import { adminUser, createDb, session } from '@launchpad/db';
+import { ADMIN_PASSWORD_MIN_LENGTH } from '@launchpad/shared';
+import { hashPassword } from '../auth/password';
+
+async function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: stdin, output: stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+// Lee la contraseña sin mostrarla en pantalla (modo raw del terminal).
+function askHidden(question: string): Promise<string> {
+  if (!stdin.isTTY) {
+    throw new Error('No hay terminal interactiva: usa la variable de entorno ADMIN_PASSWORD');
+  }
+  return new Promise((resolve) => {
+    stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+    let value = '';
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off('data', onData);
+          stdout.write('\n');
+          resolve(value);
+          return;
+        }
+        if (char === '\u0003') process.exit(130); // Ctrl+C
+        if (char === '\u007f' || char === '\b') value = value.slice(0, -1);
+        else value += char;
+      }
+    };
+    stdin.on('data', onData);
+  });
+}
+
+async function readPassword(): Promise<string> {
+  if (process.env.ADMIN_PASSWORD) return process.env.ADMIN_PASSWORD;
+  const password = await askHidden('Contraseña: ');
+  const repeated = await askHidden('Repite la contraseña: ');
+  if (password !== repeated) throw new Error('Las contraseñas no coinciden');
+  return password;
+}
+
+async function main() {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('Falta DATABASE_URL');
+  const reset = process.argv.includes('--reset');
+
+  const { db, close } = createDb(databaseUrl);
+  try {
+    const [existing] = await db.select().from(adminUser).limit(1);
+    if (existing && !reset) {
+      throw new Error(
+        `Ya existe el administrador "${existing.username}". Usa --reset para cambiar su contraseña.`,
+      );
+    }
+    if (!existing && reset) throw new Error('No hay administrador que resetear');
+
+    const username = existing?.username ?? process.env.ADMIN_USERNAME ?? (await ask('Usuario: '));
+    if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) {
+      throw new Error('Usuario inválido: 3-64 caracteres (letras, números, ".", "_" o "-")');
+    }
+
+    const password = await readPassword();
+    if (password.length < ADMIN_PASSWORD_MIN_LENGTH) {
+      throw new Error(`La contraseña debe tener al menos ${ADMIN_PASSWORD_MIN_LENGTH} caracteres`);
+    }
+    const passwordHash = await hashPassword(password);
+
+    if (existing) {
+      await db.transaction(async (tx) => {
+        await tx.update(adminUser).set({ passwordHash }).where(eq(adminUser.id, existing.id));
+        // Al cambiar la contraseña invalidamos todas las sesiones abiertas.
+        await tx.delete(session).where(eq(session.adminUserId, existing.id));
+      });
+      console.log(`Contraseña de "${username}" actualizada y sesiones cerradas.`);
+    } else {
+      await db.insert(adminUser).values({ username, passwordHash });
+      console.log(`Administrador "${username}" creado.`);
+    }
+  } finally {
+    await close();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

@@ -1,0 +1,1 @@
+ALTER TABLE "deployment" ADD COLUMN "image_removed_at" timestamp with time zone;

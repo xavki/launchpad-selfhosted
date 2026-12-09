@@ -1,0 +1,104 @@
+# Servicios de desarrollo local. Solo se publican en 127.0.0.1: nunca accesibles desde la red.
+# Imágenes oficiales multi-arch (funcionan en x86_64 y en ARM64).
+name: launchpad-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: launchpad
+      POSTGRES_PASSWORD: launchpad_dev # solo desarrollo local
+      POSTGRES_DB: launchpad
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Crea también la BD launchpad_test para que los tests nunca toquen los datos de desarrollo.
+      - ./infra/dev/postgres-init.sql:/docker-entrypoint-initdb.d/01-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U launchpad -d launchpad']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Caddy de Launchpad (la misma imagen que en producción). En local escucha solo en 127.0.0.1:
+  #   panel → http://launchpad.localhost:8080   ·   apps → http://<subdominio>.localhost:8080
+  # LP_TLS_MODE=staging (con CLOUDFLARE_API_TOKEN y LP_ACME_EMAIL en .env) pide el certificado comodín
+  # de pruebas de Let's Encrypt por DNS-01 y sirve HTTPS en 127.0.0.1:8443 (ver docs/deploy.md).
+  caddy:
+    build: ./infra/caddy
+    image: launchpad-caddy:dev
+    # El worker conecta este contenedor (por su nombre) a la red de cada proyecto.
+    container_name: launchpad-caddy
+    environment:
+      LP_TLS_MODE: ${LP_TLS_MODE:-local}
+      LP_BASE_DOMAIN: ${LP_BASE_DOMAIN:-localhost}
+      # Admin API SOLO en la IP de Caddy en la red de control (nunca en las redes de las apps).
+      LP_ADMIN_LISTEN: 10.201.0.2:2019
+      # En desarrollo la API y Vite corren en el host.
+      LP_PANEL_API: host.docker.internal:4000
+      LP_PANEL_WEB: host.docker.internal:5173
+      LP_ACME_EMAIL: ${LP_ACME_EMAIL:-}
+      # Solo se pasa por entorno (desde .env, que no se sube al repo). Nunca en la imagen ni en ficheros.
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      - '127.0.0.1:8080:80'
+      - '127.0.0.1:8443:443'
+    networks:
+      lp-control:
+        ipv4_address: 10.201.0.2
+        # La red de control da la pasarela por defecto aunque se conecte a las redes de los proyectos.
+        gw_priority: 100
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      # Certificados y cuentas ACME. Persistente: sin él, cada reinicio pediría certificados nuevos
+      # (y Let's Encrypt limita los duplicados a 5 por semana).
+      - caddydata:/data
+    restart: unless-stopped
+
+  # SOLO DESARROLLO: puente hacia la Admin API para el worker que corre en el host (Windows).
+  # Docker Desktop no reenvía de forma fiable un puerto publicado a la IP de control de un contenedor
+  # con varias redes (comprobado tras reinicios). Este contenedor está solo en la red de control.
+  # En producción el worker llega a 10.201.0.2:2019 directamente y no existe este servicio.
+  caddy-admin:
+    image: launchpad-caddy:dev
+    depends_on: [caddy]
+    entrypoint: ['caddy']
+    command: ['reverse-proxy', '--from', ':2020', '--to', '10.201.0.2:2019', '--change-host-header']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      - '127.0.0.1:2019:2020'
+    networks: [lp-control]
+    restart: unless-stopped
+
+networks:
+  # Red de control: Caddy (y en producción la API/worker). Ninguna app se conecta aquí.
+  lp-control:
+    name: lp-control
+    ipam:
+      config:
+        - subnet: 10.201.0.0/24
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
