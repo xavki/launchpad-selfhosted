@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, lt } from 'drizzle-orm';
-import { alert, project, type Db } from '@launchpad/db';
+import { alert, describeError, project, type Db } from '@launchpad/db';
 import {
   ALERT_COOLDOWN_MS,
   ALERT_RETENTION_DAYS,
@@ -72,7 +72,7 @@ export class Alerter {
     const run = this.queue.then(() => this.process(input));
     this.queue = run.catch(() => {});
     return run.catch((error: unknown) => {
-      this.options.log?.(`alerta ${input.kind} no procesada: ${String(error)}`);
+      this.options.log?.(`alerta ${input.kind} no procesada: ${describeError(error)}`);
       return 'failed' as const;
     });
   }

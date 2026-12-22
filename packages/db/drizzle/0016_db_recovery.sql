@@ -1,0 +1,3 @@
+ALTER TABLE "managed_database" ADD COLUMN "undo_backup_id" uuid;--> statement-breakpoint
+ALTER TABLE "managed_database" ADD COLUMN "data_lost_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "managed_database" ADD CONSTRAINT "managed_database_undo_backup_id_database_backup_id_fk" FOREIGN KEY ("undo_backup_id") REFERENCES "public"."database_backup"("id") ON DELETE set null ON UPDATE no action;

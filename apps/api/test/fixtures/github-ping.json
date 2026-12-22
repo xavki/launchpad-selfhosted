@@ -13,6 +13,6 @@
       "url": "https://launchpad.example.com/api/webhooks/github/x"
     }
   },
-  "repository": { "id": 123456789, "name": "app", "full_name": "xavki/app" },
-  "sender": { "login": "xavki", "id": 163552952, "type": "User" }
+  "repository": { "id": 123456789, "name": "app", "full_name": "usuario/app" },
+  "sender": { "login": "usuario", "id": 1000001, "type": "User" }
 }

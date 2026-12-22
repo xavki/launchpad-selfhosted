@@ -4,7 +4,9 @@ export default defineConfig({
   // Las migraciones viven en @launchpad/db, que compila su propio script (packages/db/dist/migrate.mjs).
   entry: {
     index: 'src/index.ts',
+    // La imagen no lleva ni el código fuente ni tsx: los scripts que se ejecutan en producción van en el build.
     'scripts/create-admin': 'src/scripts/create-admin.ts',
+    'scripts/rotate-keys': 'src/scripts/rotate-keys.ts',
   },
   platform: 'node',
   format: 'esm',

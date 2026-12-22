@@ -2,7 +2,7 @@ import { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { alert, deployment, project } from '@launchpad/db';
+import { alert, deployment, project, session } from '@launchpad/db';
 import {
   appLogInterestKey,
   appLogStreamKey,
@@ -63,7 +63,7 @@ async function projectWithRunning(name = 'mon') {
     method: 'POST',
     url: '/api/projects',
     headers: { cookie, origin: WEB_ORIGIN },
-    payload: { name, repoUrl: `https://github.com/xavki/${name}`, subdomain: name },
+    payload: { name, repoUrl: `https://github.com/usuario/${name}`, subdomain: name },
   });
   const proj = res.json<Project>();
   const [dep] = await ctx.db
@@ -182,6 +182,15 @@ describe('logs de la app en vivo (SSE)', () => {
     await client.ended;
     expect(client.events.at(-1)?.event).toBe('end');
   });
+
+  it('SEGURIDAD: se corta cuando la sesión deja de valer', async () => {
+    const { proj } = await projectWithRunning();
+    const client = await openSse(`${baseUrl}/api/projects/${proj.id}/app-logs`, { cookie });
+    await client.waitFor((c) => c.events.some((e) => e.event === 'info'));
+    await ctx.db.delete(session);
+    await client.ended;
+    expect(client.events.map((e) => e.event)).toEqual(['info']);
+  }, 5000);
 
   it('409 si el proyecto no está en marcha, 401 sin sesión y tope de visores', async () => {
     const { proj, dep } = await projectWithRunning();

@@ -1,11 +1,17 @@
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Queue, Worker } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { deployment } from '@launchpad/db';
-import { deploymentLogStreamKey, logEntryFromFields, logEntryToFields } from '@launchpad/shared';
-import { sweepOnStartup } from '../src/sweep';
+import {
+  deploymentLogStreamKey,
+  logEntryFromFields,
+  logEntryToFields,
+  type JobData,
+} from '@launchpad/shared';
+import { requeueInterruptedCleanups, sweepDeployments, sweepOnStartup } from '../src/sweep';
 import { createTestServices, insertDeployment, insertProject, resetState } from './helpers';
 
 const services = createTestServices();
@@ -57,7 +63,10 @@ describe('barrido de arranque', () => {
     const result = await sweepOnStartup({
       db,
       redis,
-      queue: { getJob: async (id) => (id === withJob.id ? { id } : undefined) },
+      queue: {
+        getJob: async (id) =>
+          id === withJob.id ? { getState: async () => 'waiting' as const } : undefined,
+      },
       buildRoot: NO_ROOT,
     });
     expect(result.lost).toBe(1);
@@ -67,6 +76,20 @@ describe('barrido de arranque', () => {
     });
     expect((await load(recent.id)).status).toBe('queued');
     expect((await load(withJob.id)).status).toBe('queued');
+  });
+
+  it('no da por perdido un deploy que espera a que se rote la contraseña de su BD', async () => {
+    const proj = await insertProject(db);
+    const waiting = await insertDeployment(db, proj.id, { createdAt: minutesAgo(10) });
+    const result = await sweepOnStartup({
+      db,
+      redis,
+      queue: { getJob: async () => undefined },
+      buildRoot: NO_ROOT,
+      waitingForDb: new Set([waiting.id]),
+    });
+    expect(result.lost).toBe(0);
+    expect((await load(waiting.id)).status).toBe('queued');
   });
 
   it('borra los directorios temporales huérfanos de Launchpad y nada más', async () => {
@@ -95,5 +118,69 @@ describe('barrido de arranque', () => {
       buildRoot: join(tmpdir(), 'lp-no-existe-nunca-xyz'),
     });
     expect(result.cleaned).toBe(0);
+  });
+});
+
+// Con una cola de verdad: lo que importa es en qué estado deja BullMQ los jobs.
+describe('jobs que terminaron sin tocar su deploy', () => {
+  const connection = redis.duplicate({ maxRetriesPerRequest: null });
+  const queue = new Queue<JobData>('sweep-test', { connection });
+  const worker = new Worker<JobData>('sweep-test', null, { connection });
+
+  beforeEach(() => queue.obliterate({ force: true }));
+  afterAll(async () => {
+    await worker.close(true);
+    await queue.close();
+    connection.disconnect();
+  });
+
+  async function queuedDeploy() {
+    const proj = await insertProject(db);
+    const dep = await insertDeployment(db, proj.id, { createdAt: minutesAgo(10) });
+    await queue.add('build', { kind: 'deploy', deploymentId: dep.id }, { jobId: dep.id });
+    return { proj, dep };
+  }
+
+  it('un deploy en cola cuyo job falló (Postgres no respondía) no se queda en cola para siempre', async () => {
+    const { proj, dep } = await queuedDeploy();
+    const job = (await worker.getNextJob('t'))!;
+    const alerts: unknown[] = [];
+    const deps = {
+      db,
+      redis,
+      queue,
+      alerter: {
+        notify: async (alert: unknown) => {
+          alerts.push(alert);
+          return 'sent' as const;
+        },
+      },
+    };
+
+    // Lo ha cogido el worker, pero aún no ha empezado: no se toca.
+    expect(await sweepDeployments(deps)).toMatchObject({ lost: 0 });
+    expect((await load(dep.id)).status).toBe('queued');
+
+    await job.moveToFailed(new Error('connect ECONNREFUSED'), 't');
+    expect(await sweepDeployments(deps)).toMatchObject({ lost: 1 });
+    expect(await load(dep.id)).toMatchObject({
+      status: 'failed',
+      error: 'El job se perdió antes de empezar',
+    });
+    expect(alerts).toEqual([
+      expect.objectContaining({ kind: 'deploy_failed', projectId: proj.id, deploymentId: dep.id }),
+    ]);
+  });
+
+  it('una limpieza interrumpida se vuelve a encolar; los demás jobs no', async () => {
+    const projectId = '3f2f0a52-6d5c-4c43-9b0c-0d8f6f1f0001';
+    await queue.add('cleanup', { kind: 'cleanup', projectId, finalBackup: true });
+    await queue.add('stop', { kind: 'stop', projectId });
+    await worker.getNextJob('muerto');
+    await worker.getNextJob('muerto');
+
+    expect(await requeueInterruptedCleanups(queue)).toBe(1);
+    const waiting = await queue.getJobs(['waiting']);
+    expect(waiting.map((j) => j.data)).toEqual([{ kind: 'cleanup', projectId, finalBackup: true }]);
   });
 });

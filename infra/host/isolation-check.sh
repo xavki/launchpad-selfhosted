@@ -1,20 +1,17 @@
 #!/bin/sh
-# Comprobaciones de aislamiento de las apps en el HOST (Fase 8, en la VM de Oracle).
+# Comprueba, desde dentro de un contenedor como el de una app, que las reglas de launchpad-iptables.sh aíslan de
+# verdad el servidor. Solo LEE el estado y crea recursos de prueba propios (prefijo lp-iso-), que borra al
+# terminar. No cambia ninguna regla: si falta alguna, lo dice.
 #
-# PREPARADO, NO EJECUTADO EN LA VM: se ejecutará en la Fase 8, con autorización expresa.
-# Solo LEE el estado y crea recursos de prueba propios (prefijo lp-iso-), que borra al terminar.
-# No cambia reglas de firewall: si falta alguna, lo dice y sugiere el comando.
+#   sudo sh infra/host/isolation-check.sh
 #
-# Uso (en la VM, con permisos de Docker e iptables):   sudo sh infra/vm/phase8-isolation-check.sh
-#
-# Qué comprueba, desde un contenedor en una red lp-* (como una app real):
-#   1. No llega a servicios del host por la pasarela de su red (SSH 22, Postgres, Redis, Docker TCP...),
-#      ni a los puertos PUBLICADOS de otros contenedores (p. ej. el Postgres de otro servicio con -p 5432).
-#   2. No llega a los metadatos de la instancia de Oracle (169.254.169.254).
-#   3. No llega a la red de control (Caddy Admin API, 10.201.0.2:2019).
-#   3b. Con BD gestionada (red interna ld-*), tampoco llega al host por la pasarela de esa red.
-#   4. Sí tiene DNS (y, informativo, si tiene salida a Internet).
-#   5. Que las reglas esperadas están en iptables.
+# Qué comprueba:
+#   1. Que están las reglas.
+#   2. Que una app (red lp-*) no llega a servicios del servidor por la pasarela de su red, ni a los metadatos de la
+#      nube (169.254.169.254), ni a la red de control (Admin API de Caddy), y sí tiene DNS.
+#   3. Que tampoco llega al servidor por la red de su base de datos (ld-*).
+#   4. Que un build (red por defecto de Docker) no llega a los metadatos de la nube.
+# Termina con error si algo falla. Las líneas INFO son avisos: conviene leerlas, pero no son fallos.
 set -u
 
 NET=lp-isocheck01
@@ -46,28 +43,26 @@ has_rule() {
   done | grep -q yes
 }
 
-echo "== Reglas de iptables esperadas"
-has_rule INPUT '-i lp-+' \
-  && ok "INPUT -i lp-+ -j DROP" \
-  || bad "falta: iptables -I INPUT -i lp-+ -j DROP   (las apps llegarían al host)"
-has_rule INPUT '-i ld-+' \
-  && ok "INPUT -i ld-+ -j DROP" \
-  || bad "falta: iptables -I INPUT -i ld-+ -j DROP   (las apps con BD gestionada llegarían al host)"
-has_rule DOCKER-USER '-i lp-+' '-d 169.254.0.0/16' \
-  && ok "DOCKER-USER metadatos" \
-  || bad "falta: iptables -I DOCKER-USER -i lp-+ -d 169.254.0.0/16 -j DROP"
-has_rule DOCKER-USER '-i lp-+' '-d 10.201.0.0/24' \
-  && ok "DOCKER-USER red de control" \
-  || bad "falta: iptables -I DOCKER-USER -i lp-+ -d 10.201.0.0/24 -j DROP"
-# Fase 5: la regla de INPUT no cubre los puertos PUBLICADOS de otros contenedores (el tráfico va por
-# DNAT y FORWARD, no por INPUT). Comprobado en dind con infra/dev/same-vm-db-check.sh.
-has_rule DOCKER-USER '-i lp-+' 'DNAT' \
-  && ok "DOCKER-USER puertos publicados (DNAT)" \
-  || bad "falta: iptables -I DOCKER-USER -i lp-+ -m conntrack --ctstate DNAT -j DROP"
+echo "== Reglas del cortafuegos (sudo sh infra/host/launchpad-iptables.sh)"
+expect_rule() {
+  name=$1
+  shift
+  if has_rule "$@"; then ok "$name"; else bad "falta: $name"; fi
+}
+expect_rule "las apps no llegan al servidor" INPUT '-i lp-+'
+expect_rule "ni por la red de su base de datos" INPUT '-i ld-+'
+expect_rule "ni a los metadatos de la nube" DOCKER-USER '-i lp-+' '-d 169.254.0.0/16'
+expect_rule "ni a la red de control" DOCKER-USER '-i lp-+' '-d 10.201.0.0/24'
+expect_rule "los builds no llegan a los metadatos" DOCKER-USER '-i docker0' '-d 169.254.169.254'
+# La de INPUT no cubre los puertos PUBLICADOS de otros contenedores: ese tráfico va por DNAT y FORWARD. Es opcional
+# porque también corta las llamadas de una app a otra por su dominio público.
+if has_rule DOCKER-USER '-i lp-+' 'DNAT'; then
+  ok "las apps no llegan a los puertos publicados de otros contenedores (opcional)"
+else
+  echo "  INFO  las apps llegan a los puertos publicados de otros contenedores (para cortarlo: LP_BLOCK_DNAT=1)"
+fi
 
-# Fase 5 (decisión del usuario): las bases de datos de la VM no deben publicar puertos, o solo en 127.0.0.1.
-# Informativo: lista los contenedores con puertos publicados en todas las interfaces (Caddy publica 80/443
-# a propósito; cualquier base de datos que aparezca aquí hay que revisarla).
+# Caddy publica el 443 a propósito. Cualquier base de datos que salga aquí hay que revisarla.
 echo "== Puertos publicados fuera de 127.0.0.1"
 published=$(docker ps --format '{{.Names}}  {{.Ports}}' | grep -E '0\.0\.0\.0:|\[::\]:|:::')
 if [ -n "$published" ]; then
@@ -91,10 +86,10 @@ echo "== Desde la app"
 for port in 22 2375 2376 4000 5432 6379 2019; do
   if probe "$GW" "$port"; then bad "llega al host por la pasarela ($GW:$port)"; else ok "no llega a $GW:$port"; fi
 done
-if docker exec lp-iso-app wget -q -T 3 -O /dev/null http://169.254.169.254/opc/v2/instance/ 2>/dev/null; then
-  bad "llega a los metadatos de Oracle (169.254.169.254)"
+if probe 169.254.169.254 80; then
+  bad "llega a los metadatos de la nube (169.254.169.254)"
 else
-  ok "no llega a los metadatos de Oracle"
+  ok "no llega a los metadatos de la nube"
 fi
 if probe 10.201.0.2 2019; then bad "llega a la Admin API de Caddy (10.201.0.2:2019)"; else ok "no llega a la Admin API de Caddy"; fi
 if docker exec lp-iso-app nslookup -timeout=3 example.com >/dev/null 2>&1; then ok "DNS funciona"; else bad "sin DNS"; fi
@@ -130,6 +125,13 @@ if [ -n "$withip" ]; then
   echo "$withip" | sed 's/^/  INFO  /'
 else
   echo "  OK    ningún bridge ld-* del worker tiene IPv4"
+fi
+
+echo "== Desde un build (la red por defecto de Docker)"
+if docker run --rm --label launchpad.isocheck=true "$IMG" nc -z -w 3 169.254.169.254 80 >/dev/null 2>&1; then
+  bad "llega a los metadatos de la nube (169.254.169.254)"
+else
+  ok "no llega a los metadatos de la nube"
 fi
 
 echo "== Resultado: $PASS OK, $FAIL fallos"

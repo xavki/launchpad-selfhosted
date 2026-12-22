@@ -2,6 +2,7 @@ import { createDb } from '@launchpad/db';
 import { buildApp } from './app';
 import { createDeployQueue } from './deploy-queue';
 import { loadEnv } from './env';
+import { removeStaleImports } from './lib/imports';
 
 const env = loadEnv();
 const { db, close } = createDb(env.DATABASE_URL);
@@ -17,6 +18,14 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await close();
     process.exit(0);
   });
+}
+
+try {
+  const removed = await removeStaleImports(db, env.IMPORTS_DIR);
+  if (removed > 0) app.log.info(`Borrados ${removed} dumps de subidas que no terminaron`);
+} catch (error) {
+  // No es motivo para no arrancar.
+  app.log.warn(error, 'no se pudieron borrar los dumps de subidas que no terminaron');
 }
 
 try {

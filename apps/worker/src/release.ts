@@ -50,20 +50,28 @@ export const RELEASE_MAX_LINES = 5000;
 // Error esperado (la imagen no existe, corre como root...): lo traduce a RuntimeError quien llama.
 export class ReleaseSetupError extends Error {}
 
+// Lo que se guarda de una línea; el resto se descarta. El log solo enseña el principio (MAX_LINE_CHARS), y sin este
+// tope un proceso que nunca salta de línea llenaría la memoria del worker.
+const MAX_PENDING_CHARS = 64 * 1024;
+
 // Corta la salida en líneas y las pasa (ya ocultas) al log del deploy.
-class LineWriter extends Writable {
+export class LineWriter extends Writable {
   private buffer = '';
   constructor(private readonly onLine: (line: string) => void) {
     super();
   }
   override _write(chunk: Buffer, _enc: BufferEncoding, done: () => void) {
-    this.buffer += chunk.toString('utf8');
-    let at: number;
-    while ((at = this.buffer.indexOf('\n')) !== -1) {
-      this.onLine(this.buffer.slice(0, at).replace(/\r$/, ''));
-      this.buffer = this.buffer.slice(at + 1);
+    const [first = '', ...rest] = chunk.toString('utf8').split('\n');
+    this.append(first);
+    for (const text of rest) {
+      this.onLine(this.buffer.replace(/\r$/, ''));
+      this.buffer = '';
+      this.append(text);
     }
     done();
+  }
+  private append(text: string) {
+    this.buffer += text.slice(0, MAX_PENDING_CHARS - this.buffer.length);
   }
   flushRest() {
     if (this.buffer.length > 0) this.onLine(this.buffer);

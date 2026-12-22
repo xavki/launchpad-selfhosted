@@ -2,7 +2,8 @@
 //
 //   1. Generar la clave nueva: openssl rand -base64 32
 //   2. En la API y en el worker: MASTER_KEY=<nueva> y MASTER_KEY_PREVIOUS=<anterior>. Reiniciar ambos.
-//   3. pnpm --filter @launchpad/api keys:rotate
+//   3. En producción, en el contenedor de la API: node dist/scripts/rotate-keys.mjs
+//      En desarrollo: pnpm --filter @launchpad/api keys:rotate
 //   4. Quitar MASTER_KEY_PREVIOUS de la API y del worker y reiniciar.
 //
 // Solo imprime cuántos secretos ha vuelto a cifrar; nunca un valor ni una clave.

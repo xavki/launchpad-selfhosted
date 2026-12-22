@@ -377,6 +377,25 @@ describe('ciclo de vida con Docker real', () => {
     expect((await ctx.loadProject(proj.id)).envRuntimeVersion).toBe(before + 1);
   });
 
+  it('borrar la BD a la vez que se cambia su inyección: ninguna de las dos se queda esperando a la otra', async () => {
+    const proj = await ctx.newProject();
+    await insertManagedDb(ctx.db, proj.id, { status: 'deleting', inject: true });
+    const waiting = sql`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    let deleting: Promise<string> | undefined;
+    // Lo que hace la API al cambiar la inyección: primero el proyecto y después su BD.
+    await ctx.db.transaction(async (tx) => {
+      await tx.select().from(project).where(eq(project.id, proj.id)).for('update');
+      deleting = deleteManagedDb(dbDeps(), proj.id);
+      deleting.catch(() => {}); // si falla, lo dice el expect del final
+      await expect.poll(async () => (await ctx.db.execute(waiting)).length).toBe(1);
+      await tx
+        .update(managedDatabase)
+        .set({ envName: 'OTRA_URL' })
+        .where(eq(managedDatabase.projectId, proj.id));
+    });
+    expect(await deleting).toBe('deleted');
+  });
+
   it('un borrado que no se pidió (estado distinto de deleting) no toca nada', async () => {
     const proj = await ctx.newProject();
     await insertManagedDb(ctx.db, proj.id);

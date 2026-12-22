@@ -1,15 +1,23 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import { Transform } from 'node:stream';
-import { and, asc, desc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
-import { databaseBackup, managedDatabase, project, type Db } from '@launchpad/db';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, notExists, sql } from 'drizzle-orm';
+import {
+  databaseBackup,
+  deployment,
+  describeError,
+  managedDatabase,
+  project,
+  type Db,
+} from '@launchpad/db';
 import {
   BACKUP_RETENTION,
+  DUMP_FORMAT_ADVICE,
   dumpVersionIssue,
   dumpVersions,
   managedDbContainerName,
+  managedDbVolumeName,
   flavorImageMajor,
   MANAGED_DB_FLAVORS,
   MANAGED_DB_MAJOR,
@@ -32,15 +40,19 @@ import {
   waitDbReady,
   type ManagedDbDeps,
 } from './managed-db';
+import { withRetries } from './retry';
 
 // Copias de seguridad, restauración, importación y actualización menor de la BD gestionada (Fase 7b).
 //
-// - Copia: pg_dump -Fc como el rol de la app, por `docker exec`, a <BACKUPS_DIR>/<id>.dump (0600). Se
+// - Copia: pg_dump -Fc como el rol de la app, por `docker exec`, a <BACKUPS_DIR>/<id>.dump (0640). Se
 //   comprueba SIEMPRE con pg_restore --list (cabecera e índice legibles) y se guarda su tamaño y sha256.
 //   Si algo falla, la copia queda `failed` (nunca `ok`) y se avisa.
 // - Restaurar e importar REEMPLAZAN el contenido: antes, una copia automática; luego se vacía la BD
 //   (DROP OWNED BY app, como superusuario) y se carga el dump COMO EL ROL DE LA APP, sin superusuario y en
-//   una sola transacción. Si falla, se vuelve a cargar la copia previa.
+//   una sola transacción. Si falla, se vuelve a cargar la copia previa. Si no se puede, o el worker muere en
+//   medio, lo hace db-recovery.ts: antes de vaciar se apunta qué copia era (undo_backup_id).
+// - Solo se importa el formato propio de pg_dump (-Fc). Un SQL plano habría que ejecutarlo con psql, que
+//   además de SQL interpreta órdenes suyas (\! lanza programas): demasiado para un fichero subido.
 // - Las rutas de los ficheros salen del id (un uuid generado por la API o aquí), nunca del usuario.
 
 export interface BackupConfig {
@@ -76,6 +88,12 @@ function expiresAt(kind: BackupKind, now = new Date()): Date | null {
   return days === null ? null : new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
+// Ficheros que van a una orden de Docker o vienen de ella. Se abren antes de pasarlos: un stream que no se puede
+// abrir lo avisa con un evento y, si llega antes de que Docker conteste, no hay nadie escuchando y se cae el worker.
+const readFrom = async (file: string) => (await open(file)).createReadStream();
+// 0640: el grupo es el de la API, que lee las copias para las descargas (data-dirs.ts).
+const writeTo = async (file: string) => (await open(file, 'w', 0o640)).createWriteStream();
+
 async function sha256(path: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
@@ -92,21 +110,16 @@ export async function createBackup(
 ): Promise<{ id: string; ok: boolean; error: string | null }> {
   const { db, docker } = deps;
   const container = managedDbContainerName(target.projectId);
-  let id = backupId;
-  if (id) {
-    await db.update(databaseBackup).set({ status: 'running' }).where(eq(databaseBackup.id, id));
-  } else {
-    const [row] = await db
-      .insert(databaseBackup)
-      .values({
-        projectId: target.ownerProjectId,
-        projectName: target.projectName,
-        kind,
-        status: 'running',
-      })
-      .returning({ id: databaseBackup.id });
-    id = row!.id;
-  }
+  // Con el id puesto de antemano, repetir el INSERT no crea otra fila si lo único que se perdió fue la respuesta.
+  const id = backupId ?? randomUUID();
+  const status = 'running';
+  const { ownerProjectId, projectName } = target;
+  const row = { id, projectId: ownerProjectId, projectName, kind, status } as const;
+  await withRetries(() =>
+    backupId
+      ? db.update(databaseBackup).set({ status }).where(eq(databaseBackup.id, id))
+      : db.insert(databaseBackup).values(row).onConflictDoNothing(),
+  );
   const file = safeFile(deps.backup.backupsDir, id);
   try {
     await mkdir(deps.backup.backupsDir, { recursive: true, mode: 0o700 });
@@ -123,19 +136,23 @@ export async function createBackup(
         `No hay espacio para la copia: libres ${Math.round(free / 1e6)} MB, hacen falta ${Math.round((size * 2) / 1e6)} MB`,
       );
     }
-    const out = createWriteStream(file, { mode: 0o600 });
-    const finished = new Promise<void>((resolveFinish, reject) => {
-      out.on('finish', resolveFinish);
-      out.on('error', reject);
-    });
     const dump = await execIn(
       docker,
       container,
-      ['pg_dump', '-U', MANAGED_DB_USER, '-d', MANAGED_DB_NAME, '-Fc', '--no-owner', '--no-acl'],
-      { stdout: out },
+      [
+        'pg_dump',
+        '-U',
+        MANAGED_DB_USER,
+        '-d',
+        MANAGED_DB_NAME,
+        '-Fc',
+        '--no-owner',
+        '--no-acl',
+        // Si la app tiene una tabla bloqueada (una migración a medias), falla en vez de esperar sin fin.
+        '--lock-wait-timeout=60s',
+      ],
+      { stdout: await writeTo(file), timeoutMs: dumpTimeoutMs(size) },
     );
-    out.end();
-    await finished;
     if (dump.code !== 0) {
       throw new ManagedDbError(
         `pg_dump falló (código ${dump.code}): ${dump.stderr.trim().slice(0, 500)}`,
@@ -145,8 +162,8 @@ export async function createBackup(
     // Comprobación: el fichero es un archivo de pg_dump legible (cabecera e índice).
     // Con plazo propio (como toda lectura del índice): nunca se queda colgada en silencio.
     const list = await execIn(docker, container, ['pg_restore', '--list'], {
-      stdin: createReadStream(file),
       timeoutMs: restoreListTimeoutMs((await stat(file)).size),
+      stdin: await readFrom(file),
     });
     if (list.code !== 0) {
       throw new ManagedDbError(
@@ -154,28 +171,26 @@ export async function createBackup(
       );
     }
     const versions = /Dumped from database version:\s+([\d.]+)/.exec(list.stdout);
-    const sizeBytes = (await stat(file)).size;
-    await db
-      .update(databaseBackup)
-      .set({
-        status: 'ok',
-        sizeBytes,
-        sha256: await sha256(file),
-        pgVersion: versions?.[1] ?? null,
-        error: null,
-        finishedAt: new Date(),
-        expiresAt: expiresAt(kind),
-      })
-      .where(eq(databaseBackup.id, id));
+    const done = {
+      status: 'ok' as const,
+      sizeBytes: (await stat(file)).size,
+      sha256: await sha256(file),
+      pgVersion: versions?.[1] ?? null,
+      error: null,
+      finishedAt: new Date(),
+      expiresAt: expiresAt(kind),
+    };
+    await withRetries(() => db.update(databaseBackup).set(done).where(eq(databaseBackup.id, id)));
     return { id, ok: true, error: null };
   } catch (error) {
-    const message =
-      error instanceof ManagedDbError ? error.message : `Error en la copia: ${String(error)}`;
+    const message = backupError(error, target.projectId, kind);
     await rm(file, { force: true }).catch(() => {});
-    await db
-      .update(databaseBackup)
-      .set({ status: 'failed', error: message.slice(0, 1000), finishedAt: new Date() })
-      .where(eq(databaseBackup.id, id));
+    const failed = {
+      status: 'failed' as const,
+      error: message.slice(0, 1000),
+      finishedAt: new Date(),
+    };
+    await withRetries(() => db.update(databaseBackup).set(failed).where(eq(databaseBackup.id, id)));
     await recordDbEvent(
       db,
       target.ownerProjectId,
@@ -192,6 +207,24 @@ export async function createBackup(
   }
 }
 
+// Plazo de una copia: 10 minutos más 1 s por MB (un volcado sano va a decenas de MB por segundo).
+export function dumpTimeoutMs(bytes: number): number {
+  return 10 * 60_000 + Math.ceil(bytes / (1024 * 1024)) * 1000;
+}
+
+function backupError(error: unknown, projectId: string, kind: BackupKind): string {
+  const reason =
+    error instanceof ManagedDbError
+      ? error.message
+      : (error as NodeJS.ErrnoException)?.code === 'ENOSPC'
+        ? 'No queda espacio en el disco del servidor'
+        : `Error en la copia: ${describeError(error)}`;
+  // La copia final va antes de borrar: si falla, no se borra nada, y hay que saber dónde están los datos.
+  return kind === 'final'
+    ? `${reason}. No se ha borrado nada: los datos siguen en el volumen ${managedDbVolumeName(projectId)}`
+    : reason;
+}
+
 async function projectName(db: Db, projectId: string): Promise<string> {
   const [row] = await db
     .select({ name: project.name })
@@ -200,48 +233,61 @@ async function projectName(db: Db, projectId: string): Promise<string> {
   return row?.name ?? projectId.slice(0, 8);
 }
 
-async function setOperation(
+// Cierra la operación en curso: la BD vuelve a estar libre. Insiste 10 minutos: mientras no conste que ha
+// terminado, la vuelta periódica de db-recovery.ts la daría por cortada y desharía una restauración ya hecha.
+// Nunca en un `finally`: si no se pudo anotar cómo acabó, tiene que seguir pendiente para que esa vuelta lo haga.
+export async function endOperation(
   db: Db,
   projectId: string,
-  operation: 'backup' | 'restore' | 'import' | 'upgrade' | null,
+  values: { error?: string | null; dataLostAt?: null } = {},
 ) {
-  await db
-    .update(managedDatabase)
-    .set({ operation })
-    .where(eq(managedDatabase.projectId, projectId));
+  await withRetries(
+    () =>
+      db
+        .update(managedDatabase)
+        .set({ operation: null, undoBackupId: null, ...values })
+        .where(eq(managedDatabase.projectId, projectId)),
+    { attempts: 200 },
+  );
 }
 
 // Job `db-backup` (copia manual encolada por la API, que ya marcó la operación).
 export async function manualBackup(deps: BackupDeps, projectId: string, backupId: string) {
   const name = await projectName(deps.db, projectId);
-  try {
-    const result = await createBackup(
-      deps,
-      { projectId, ownerProjectId: projectId, projectName: name },
-      'manual',
-      backupId,
-    );
-    return result.ok ? 'ok' : `failed: ${result.error}`;
-  } finally {
-    await setOperation(deps.db, projectId, null);
-  }
+  const result = await createBackup(
+    deps,
+    { projectId, ownerProjectId: projectId, projectName: name },
+    'manual',
+    backupId,
+  );
+  await endOperation(deps.db, projectId);
+  return result.ok ? 'ok' : `failed: ${result.error}`;
 }
 
 // ── Cargar un dump (restaurar o importar) ────────────────────────────────────
 
-// Vacía la BD: todo lo que pertenece al rol de la app (tablas, secuencias, esquemas...).
+// Vacía la BD: todo lo que pertenece al rol de la app (tablas, secuencias, esquemas...). En una transacción:
+// o se vacía entera o no cambia nada.
 async function wipe(deps: BackupDeps, container: string) {
   await psqlAdmin(
     deps.docker,
     container,
     [
+      'BEGIN;',
+      // Una transacción abierta (de la app, o de una carga que se interrumpió) tendría bloqueadas las tablas:
+      // se corta. Las conexiones sin nada entre manos siguen. Y si aun así no se puede en un minuto, se
+      // falla en vez de esperar sin fin.
+      "SET LOCAL lock_timeout = '60s';",
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${MANAGED_DB_NAME}' AND pid <> pg_backend_pid() AND state <> 'idle';`,
       `DROP OWNED BY ${MANAGED_DB_USER} CASCADE;`,
       // El esquema public es del dueño de la BD (pg_database_owner): por si un dump lo había borrado.
       'CREATE SCHEMA IF NOT EXISTS public AUTHORIZATION pg_database_owner;',
       'GRANT USAGE ON SCHEMA public TO PUBLIC;',
+      'COMMIT;',
       '',
     ].join('\n'),
     MANAGED_DB_NAME,
+    10 * 60_000,
   );
 }
 
@@ -249,29 +295,6 @@ async function wipe(deps: BackupDeps, container: string) {
 // extensión puede ponerlos, y `vector` (pgvector) la crea el superusuario: el rol de la app no puede, y con
 // --exit-on-error la restauración entera fallaría (también la de la copia previa). Son solo texto descriptivo.
 export const EXTENSION_COMMENT_ENTRY = / COMMENT - EXTENSION /;
-export const EXTENSION_COMMENT_SQL = /^COMMENT ON EXTENSION /;
-
-// Quita las líneas `COMMENT ON EXTENSION ...;` de un dump en SQL plano (pg_dump las escribe en una línea).
-export function dropExtensionComments(): Transform {
-  let rest = '';
-  return new Transform({
-    transform(chunk: Buffer, _enc, done) {
-      const text = rest + chunk.toString('utf8');
-      const lines = text.split('\n');
-      rest = lines.pop() ?? '';
-      done(
-        null,
-        lines
-          .filter((line) => !EXTENSION_COMMENT_SQL.test(line))
-          .map((l) => `${l}\n`)
-          .join(''),
-      );
-    },
-    flush(done) {
-      done(null, EXTENSION_COMMENT_SQL.test(rest) ? '' : rest);
-    },
-  });
-}
 
 // Plazo para leer el índice de un dump: 60 s más 1 s por cada 5 MB (hay que pasar el fichero entero).
 export function restoreListTimeoutMs(bytes: number): number {
@@ -310,7 +333,7 @@ export async function restoreList(
         'sh',
         raw,
       ],
-      { stdin: createReadStream(file), timeoutMs: limit },
+      { stdin: await readFrom(file), timeoutMs: limit },
     );
   } catch (error) {
     await execIn(deps.docker, container, ['rm', '-f', raw]).catch(() => {});
@@ -348,106 +371,152 @@ async function removeList(deps: Pick<BackupDeps, 'docker'>, container: string, l
   await execIn(deps.docker, container, ['rm', '-f', list]).catch(() => {});
 }
 
-// Carga un fichero en la BD como el rol de la app, en una sola transacción. Un dump custom se carga con
-// su lista de restauración (restoreList), calculada ANTES de vaciar la BD.
-async function load(
+// Vacía la BD y carga el fichero como el rol de la app, en una sola transacción, con su lista de restauración
+// (restoreList), calculada ANTES de vaciar. No lanza: pase lo que pase, quien llama tiene que saber si la BD
+// sigue intacta o hay que recuperar la copia previa.
+async function wipeAndLoad(
   deps: BackupDeps,
   container: string,
   file: string,
-  format: 'custom' | 'plain',
-  list: string | null,
-) {
-  if (format === 'custom') {
-    if (!list) throw new ManagedDbError('Falta la lista de restauración del dump');
-    try {
-      return await execIn(
-        deps.docker,
-        container,
-        [
-          'pg_restore',
-          '-U',
-          MANAGED_DB_USER,
-          '-d',
-          MANAGED_DB_NAME,
-          '--no-owner',
-          '--no-acl',
-          '--exit-on-error',
-          '--single-transaction',
-          '--use-list',
-          list,
-        ],
-        { stdin: createReadStream(file) },
-      );
-    } finally {
-      await removeList(deps, container, list);
-    }
+  list: string,
+): Promise<{ ok: true } | { ok: false; intact: boolean; error: string }> {
+  let wiped = false;
+  try {
+    await wipe(deps, container);
+    wiped = true;
+    const result = await execIn(
+      deps.docker,
+      container,
+      [
+        'pg_restore',
+        '-U',
+        MANAGED_DB_USER,
+        '-d',
+        MANAGED_DB_NAME,
+        '--no-owner',
+        '--no-acl',
+        '--exit-on-error',
+        '--single-transaction',
+        '--use-list',
+        list,
+      ],
+      { stdin: await readFrom(file) },
+    );
+    if (result.code === 0) return { ok: true };
+    const detail = result.stderr.trim().split('\n').slice(-5).join(' ').slice(0, 600);
+    const hint = restoreErrorHint(result.stderr);
+    return { ok: false, intact: false, error: `${hint ? `${hint} ` : ''}Error: ${detail}` };
+  } catch (error) {
+    // Si es Postgres quien dice que no ha podido vaciarla, no ha cambiado nada (va en una transacción). Con
+    // cualquier otro error (se cortó la conexión con Docker) no se sabe.
+    const intact = !wiped && error instanceof ManagedDbError;
+    return {
+      ok: false,
+      intact,
+      error: `Error: ${describeError(error)}`,
+    };
+  } finally {
+    await removeList(deps, container, list);
   }
-  const cmd = [
-    'psql',
-    '-X',
-    '-q',
-    '-v',
-    'ON_ERROR_STOP=1',
-    '--single-transaction',
-    '-U',
-    MANAGED_DB_USER,
-    '-d',
-    MANAGED_DB_NAME,
-  ];
-  return execIn(deps.docker, container, cmd, {
-    stdin: createReadStream(file).pipe(dropExtensionComments()),
-  });
 }
 
-// Reemplaza el contenido de la BD con un fichero. Antes: copia automática. Si falla: se recupera esa copia.
+// No se puede cerrar todavía: falta volver a la copia previa (la BD está vacía o a medias) o anotar cómo acabó esa
+// copia.
+class StillPendingError extends Error {}
+
+// Vuelve a cargar la copia previa de una restauración o importación que falló o se interrumpió: la BD queda
+// como estaba antes. Si no puede, lanza el error: suele ser pasajero (Docker o esta BD se están reiniciando, a
+// veces por la propia carga) y db-recovery.ts lo repite.
+export async function reloadPrevious(
+  deps: BackupDeps,
+  projectId: string,
+  backupId: string,
+): Promise<string> {
+  const container = managedDbContainerName(projectId);
+  await waitDbReady(deps.docker, container);
+  const file = safeFile(deps.backup.backupsDir, backupId);
+  const list = await restoreList(deps, container, file);
+  const result = await wipeAndLoad(deps, container, file, list);
+  if (!result.ok) throw new Error(result.error);
+  return 'La base de datos se ha dejado como estaba (copia previa recuperada).';
+}
+
+// Reemplaza el contenido de la BD con un dump. Antes: copia automática. Si falla: se recupera esa copia.
 async function replaceWith(
   deps: BackupDeps,
   projectId: string,
   file: string,
-  format: 'custom' | 'plain',
   preKind: 'pre_restore' | 'pre_import',
-): Promise<{ ok: boolean; error: string | null }> {
+): Promise<void> {
   const container = managedDbContainerName(projectId);
   const name = await projectName(deps.db, projectId);
+  // La otra mitad de assertDbNotBeingReplaced (runtime.ts).
+  const [starting] = await deps.db
+    .select({ id: deployment.id })
+    .from(deployment)
+    .where(and(eq(deployment.projectId, projectId), eq(deployment.status, 'starting')));
+  if (starting) {
+    throw new ManagedDbError(
+      'Hay un despliegue en curso, que puede estar usando la base de datos: no se ha tocado nada. Repítelo cuando termine.',
+    );
+  }
   const pre = await createBackup(
     deps,
     { projectId, ownerProjectId: projectId, projectName: name },
     preKind,
-  );
+  ).catch((error: unknown) => {
+    throw new StillPendingError(`No se pudo hacer la copia previa (${describeError(error)}).`);
+  });
   if (!pre.ok) {
-    return {
-      ok: false,
-      error: `No se hizo la copia previa, así que no se ha tocado nada: ${pre.error}`,
-    };
+    throw new ManagedDbError(
+      `No se hizo la copia previa, así que no se ha tocado nada: ${pre.error}`,
+    );
   }
   // La lista del dump se prepara ANTES de vaciar la BD: si falla (o se agota su plazo), no se ha tocado nada.
-  const list = format === 'custom' ? await restoreList(deps, container, file) : null;
-  await wipe(deps, container);
-  const result = await load(deps, container, file, format, list);
-  if (result.code === 0) return { ok: true, error: null };
+  const list = await restoreList(deps, container, file);
+  // Desde aquí la BD puede quedar vacía: antes se apunta qué copia la recupera (ver db-recovery.ts).
+  await deps.db
+    .update(managedDatabase)
+    .set({ undoBackupId: pre.id })
+    .where(eq(managedDatabase.projectId, projectId));
+  const result = await wipeAndLoad(deps, container, file, list);
+  if (result.ok) return;
+  const cause = result.error.replace(/[.;]?$/, '.');
+  if (result.intact) throw new ManagedDbError(`${cause} La base de datos sigue como estaba.`);
+  const state = await reloadPrevious(deps, projectId, pre.id).catch((error: unknown) => {
+    deps.log?.(`no se pudo volver a la copia previa ${pre.id}: ${describeError(error)}`);
+    throw new StillPendingError(`${cause} Se intenta volver a la copia previa.`);
+  });
+  throw new ManagedDbError(`${cause} ${state}`);
+}
 
-  const detail = result.stderr.trim().split('\n').slice(-5).join(' ').slice(0, 600);
-  const hint = restoreErrorHint(result.stderr);
-  // Recuperación: vuelve a cargar la copia previa (la BD queda como estaba antes).
-  let recovered: boolean;
-  try {
-    const preFile = safeFile(deps.backup.backupsDir, pre.id);
-    const preList = await restoreList(deps, container, preFile);
-    await wipe(deps, container);
-    recovered = (await load(deps, container, preFile, 'custom', preList)).code === 0;
-  } catch {
-    recovered = false;
+// Una restauración o importación que no ha salido bien. Si le falta algo (StillPendingError) NO se cierra: la BD
+// sigue ocupada, con el motivo a la vista, y la vuelta periódica de db-recovery.ts lo termina.
+async function replaceFailed(
+  db: Db,
+  projectId: string,
+  name: string,
+  operation: 'restore' | 'import',
+  error: unknown,
+): Promise<string> {
+  const message = describeError(error);
+  const verb = operation === 'restore' ? 'restaurar' : 'importar';
+  const shown = { error: `No se pudo ${verb}: ${message}`.slice(0, 1000) };
+  if (error instanceof StillPendingError) {
+    const row = db.update(managedDatabase).set(shown);
+    await row.where(eq(managedDatabase.projectId, projectId)).catch(() => {});
+    throw error;
   }
-  const state = recovered
-    ? 'La base de datos se ha dejado como estaba (copia previa recuperada).'
-    : `ATENCIÓN: no se pudo recuperar la copia previa automáticamente; está en la lista de copias (${pre.id.slice(0, 8)}).`;
-  return { ok: false, error: `${hint ? `${hint} ` : ''}Error: ${detail} ${state}` };
+  await endOperation(db, projectId, shown);
+  await recordDbEvent(db, projectId, name, `${operation}_failed`, message.slice(0, 1000));
+  return `failed: ${message}`;
 }
 
 // Job `db-restore`: restaurar una copia de ESTE proyecto (la API ya pidió la confirmación por nombre).
 export async function restoreBackup(deps: BackupDeps, projectId: string, backupId: string) {
   const { db } = deps;
   const name = await projectName(db, projectId);
+  let detail: string;
   try {
     const [backup] = await db.select().from(databaseBackup).where(eq(databaseBackup.id, backupId));
     if (!backup || backup.projectId !== projectId || backup.status !== 'ok') {
@@ -460,121 +529,67 @@ export async function restoreBackup(deps: BackupDeps, projectId: string, backupI
         'El fichero de la copia ha cambiado desde que se hizo (sha256 distinto): no se restaura',
       );
     }
-    const result = await replaceWith(deps, projectId, file, 'custom', 'pre_restore');
-    if (!result.ok) throw new ManagedDbError(result.error ?? 'Error al restaurar');
-    await db
-      .update(managedDatabase)
-      .set({ error: null })
-      .where(eq(managedDatabase.projectId, projectId));
-    await recordDbEvent(
-      db,
-      projectId,
-      name,
-      'restored',
-      `Copia del ${backup.createdAt.toISOString()}`,
-    );
-    return 'restored';
+    await replaceWith(deps, projectId, file, 'pre_restore');
+    await endOperation(db, projectId, { error: null, dataLostAt: null });
+    detail = `Copia del ${backup.createdAt.toISOString()}`;
   } catch (error) {
-    const message = error instanceof ManagedDbError ? error.message : String(error);
-    await db
-      .update(managedDatabase)
-      .set({ error: `No se pudo restaurar: ${message}`.slice(0, 1000) })
-      .where(eq(managedDatabase.projectId, projectId));
-    await recordDbEvent(db, projectId, name, 'restore_failed', message.slice(0, 1000));
-    return `failed: ${message}`;
-  } finally {
-    await setOperation(db, projectId, null);
+    return await replaceFailed(db, projectId, name, 'restore', error);
   }
+  // Ya está restaurada: si no se puede anotar en el historial, eso no la convierte en fallida.
+  await recordDbEvent(db, projectId, name, 'restored', detail);
+  return 'restored';
 }
 
-// Versiones del dump, leídas por Postgres (custom: pg_restore --list) o de sus comentarios (SQL plano).
-async function inspectDump(
-  deps: BackupDeps,
-  container: string,
-  file: string,
-  format: 'custom' | 'plain',
-) {
-  if (format === 'custom') {
-    const limit = restoreListTimeoutMs((await stat(file)).size);
-    let list;
-    try {
-      list = await execIn(deps.docker, container, ['pg_restore', '--list'], {
-        stdin: createReadStream(file),
-        timeoutMs: limit,
-      });
-    } catch (error) {
-      if (error instanceof ExecTimeoutError) {
-        throw new ManagedDbError(
-          `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
-        );
-      }
-      throw error;
-    }
-    if (list.code !== 0) {
-      if (/unsupported version/i.test(list.stderr)) {
-        throw new ManagedDbError(
-          `El dump lo generó un pg_dump más nuevo que PostgreSQL ${MANAGED_DB_MAJOR} y no se puede leer. ` +
-            `Genera el dump con pg_dump ${MANAGED_DB_MAJOR} (o anterior) desde la BD de origen.`,
-        );
-      }
+// Versiones del dump, leídas por Postgres (pg_restore --list).
+async function inspectDump(deps: BackupDeps, container: string, file: string) {
+  let list;
+  try {
+    list = await execIn(deps.docker, container, ['pg_restore', '--list'], {
+      timeoutMs: restoreListTimeoutMs((await stat(file)).size),
+      stdin: await readFrom(file),
+    });
+  } catch (error) {
+    if (error instanceof ExecTimeoutError) {
       throw new ManagedDbError(
-        `El fichero no es un dump válido: ${list.stderr.trim().slice(0, 300)}`,
+        `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
       );
     }
-    return dumpVersions(list.stdout);
+    throw error;
   }
-  const handle = await open(file, 'r');
-  try {
-    const buf = Buffer.alloc(64 * 1024);
-    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-    return dumpVersions(buf.subarray(0, bytesRead).toString('utf8'));
-  } finally {
-    await handle.close();
+  if (list.code === 0) return dumpVersions(list.stdout);
+  if (/unsupported version/i.test(list.stderr)) {
+    throw new ManagedDbError(
+      `El dump lo generó un pg_dump más nuevo que PostgreSQL ${MANAGED_DB_MAJOR} y no se puede leer. ` +
+        `Genera el dump con pg_dump ${MANAGED_DB_MAJOR} (o anterior) desde la BD de origen.`,
+    );
   }
+  if (/text format dump/i.test(list.stderr)) {
+    throw new ManagedDbError(`El fichero es un dump en SQL plano. ${DUMP_FORMAT_ADVICE}`);
+  }
+  throw new ManagedDbError(`El fichero no es un dump válido: ${list.stderr.trim().slice(0, 300)}`);
 }
 
 // Job `db-import`: importar un dump subido por el panel (REEMPLAZA el contenido, con copia previa).
-export async function importDump(
-  deps: BackupDeps,
-  projectId: string,
-  importId: string,
-  format: 'custom' | 'plain',
-) {
+export async function importDump(deps: BackupDeps, projectId: string, importId: string) {
   const { db } = deps;
   const name = await projectName(db, projectId);
   const file = safeFile(deps.backup.importsDir, importId);
+  let detail: string;
   try {
     const container = managedDbContainerName(projectId);
-    const versions = await inspectDump(deps, container, file, format);
+    const versions = await inspectDump(deps, container, file);
     const issue = dumpVersionIssue(versions);
     if (issue) throw new ManagedDbError(issue);
-    const result = await replaceWith(deps, projectId, file, format, 'pre_import');
-    if (!result.ok) throw new ManagedDbError(result.error ?? 'Error al importar');
-    await db
-      .update(managedDatabase)
-      .set({ error: null })
-      .where(eq(managedDatabase.projectId, projectId));
-    const from = versions.from ? `PostgreSQL ${versions.from}` : 'versión desconocida';
-    await recordDbEvent(
-      db,
-      projectId,
-      name,
-      'imported',
-      `Dump ${format === 'custom' ? '-Fc' : 'SQL'} (${from})`,
-    );
-    return 'imported';
+    await replaceWith(deps, projectId, file, 'pre_import');
+    await endOperation(db, projectId, { error: null, dataLostAt: null });
+    detail = `Dump de ${versions.from ? `PostgreSQL ${versions.from}` : 'versión desconocida'}`;
   } catch (error) {
-    const message = error instanceof ManagedDbError ? error.message : String(error);
-    await db
-      .update(managedDatabase)
-      .set({ error: `No se pudo importar: ${message}`.slice(0, 1000) })
-      .where(eq(managedDatabase.projectId, projectId));
-    await recordDbEvent(db, projectId, name, 'import_failed', message.slice(0, 1000));
-    return `failed: ${message}`;
+    return await replaceFailed(db, projectId, name, 'import', error);
   } finally {
     await rm(file, { force: true }).catch(() => {});
-    await setOperation(db, projectId, null);
   }
+  await recordDbEvent(db, projectId, name, 'imported', detail);
+  return 'imported';
 }
 
 // ── Actualización de versión MENOR ───────────────────────────────────────────
@@ -586,15 +601,19 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
   const { db, docker } = deps;
   const name = await projectName(db, projectId);
   const row = await loadManagedDb(db, projectId);
+  let result = 'upgraded';
   try {
     if (!row) throw new ManagedDbError('El proyecto no tiene BD');
     // Siempre dentro del mismo tipo: una BD pgvector nunca pasa a la imagen sin pgvector, ni al revés.
     const flavor = MANAGED_DB_FLAVORS[row.flavor];
     const target = flavor.image;
-    if (row.image === target) return 'up-to-date';
+    if (row.image === target) {
+      await endOperation(db, projectId);
+      return 'up-to-date';
+    }
     if (flavorImageMajor(row.flavor, row.image) !== flavor.major) {
       throw new ManagedDbError(
-        'Cambio de versión MAYOR: no se hace automáticamente (ver docs/deploy.md)',
+        'Pasar a otra versión MAYOR de PostgreSQL no se hace solo: descarga una copia, borra la base de datos, créala de nuevo e importa la copia',
       );
     }
     const pre = await createBackup(
@@ -628,32 +647,62 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
       .set({ image: target, pgVersion: version, error: null })
       .where(eq(managedDatabase.projectId, projectId));
     await recordDbEvent(db, projectId, name, 'upgraded', `${row.pgVersion ?? '?'} → ${version}`);
-    return 'upgraded';
   } catch (error) {
-    const message = error instanceof ManagedDbError ? error.message : String(error);
+    const message = describeError(error);
     await db
       .update(managedDatabase)
       .set({ error: `No se pudo actualizar: ${message}`.slice(0, 1000) })
       .where(eq(managedDatabase.projectId, projectId));
     await recordDbEvent(db, projectId, name, 'upgrade_failed', message.slice(0, 1000));
-    return `failed: ${message}`;
-  } finally {
-    await setOperation(db, projectId, null);
+    result = `failed: ${message}`;
   }
+  await endOperation(db, projectId);
+  return result;
 }
 
 // ── Programadas y retención ──────────────────────────────────────────────────
 
-// Job `db-backup-all` (cada día a las 03:00, hora de Madrid): una copia de cada BD lista y sin operación.
+// BD que llevan más de un día sin su copia diaria: el servidor estaba apagado a las 03:00, la BD estaba ocupada, la
+// copia falló... El margen de 25 h deja terminar la de hoy antes de darla por perdida.
+export async function projectsMissingBackup(db: Db): Promise<string[]> {
+  const limit = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  const rows = await db
+    .select({ projectId: managedDatabase.projectId })
+    .from(managedDatabase)
+    .where(
+      and(
+        eq(managedDatabase.status, 'ready'),
+        lt(managedDatabase.createdAt, limit),
+        notExists(
+          db
+            .select({ id: databaseBackup.id })
+            .from(databaseBackup)
+            .where(
+              and(
+                eq(databaseBackup.projectId, managedDatabase.projectId),
+                eq(databaseBackup.kind, 'scheduled'),
+                eq(databaseBackup.status, 'ok'),
+                gte(databaseBackup.createdAt, limit),
+              ),
+            ),
+        ),
+      ),
+    );
+  return rows.map((row) => row.projectId);
+}
+
+// Job `db-backup-all` (cada día a las 03:00, hora de Madrid): una copia de cada BD lista y sin operación. Con
+// onlyMissing, solo las que se han quedado sin la suya (lo encola el repaso de cada hora).
 export async function backupAll(
   deps: BackupDeps & {
     locks: { tryRun<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> };
   },
+  { onlyMissing = false }: { onlyMissing?: boolean } = {},
 ) {
-  const rows = await deps.db
-    .select()
-    .from(managedDatabase)
-    .where(eq(managedDatabase.status, 'ready'));
+  const missing = onlyMissing ? new Set(await projectsMissingBackup(deps.db)) : null;
+  const rows = (
+    await deps.db.select().from(managedDatabase).where(eq(managedDatabase.status, 'ready'))
+  ).filter((row) => !missing || missing.has(row.projectId));
   let ok = 0;
   let failed = 0;
   let skipped = 0;
@@ -665,17 +714,14 @@ export async function backupAll(
         .where(and(eq(managedDatabase.projectId, row.projectId), isNull(managedDatabase.operation)))
         .returning({ id: managedDatabase.projectId });
       if (!fresh) return 'busy';
-      try {
-        const name = await projectName(deps.db, row.projectId);
-        const backup = await createBackup(
-          deps,
-          { projectId: row.projectId, ownerProjectId: row.projectId, projectName: name },
-          'scheduled',
-        );
-        return backup.ok ? 'ok' : 'failed';
-      } finally {
-        await setOperation(deps.db, row.projectId, null);
-      }
+      const name = await projectName(deps.db, row.projectId);
+      const backup = await createBackup(
+        deps,
+        { projectId: row.projectId, ownerProjectId: row.projectId, projectName: name },
+        'scheduled',
+      );
+      await endOperation(deps.db, row.projectId);
+      return backup.ok ? 'ok' : 'failed';
     });
     if (result === 'ok') ok++;
     else if (result === 'failed') failed++;
@@ -689,6 +735,11 @@ export async function backupAll(
 export async function applyRetention(deps: BackupDeps): Promise<number> {
   const { db } = deps;
   const doomed = new Set<string>();
+  // Las de un proyecto borrado dejan de seguir sus reglas: se quedan 30 días más, como dice el panel.
+  await db
+    .update(databaseBackup)
+    .set({ expiresAt: expiresAt('final') })
+    .where(and(isNull(databaseBackup.projectId), isNull(databaseBackup.expiresAt)));
   // 1. Caducadas (previas a 7 días, finales a 30 días, y las que el panel marcó para borrar).
   for (const row of await db
     .select({ id: databaseBackup.id })
@@ -696,15 +747,29 @@ export async function applyRetention(deps: BackupDeps): Promise<number> {
     .where(and(isNotNull(databaseBackup.expiresAt), lt(databaseBackup.expiresAt, new Date())))) {
     doomed.add(row.id);
   }
-  // 2. Programadas: solo las N últimas correctas por proyecto.
+  // 2. Programadas: solo las N últimas correctas por proyecto. Si los datos se perdieron y aún no se ha
+  //    restaurado, las anteriores a la pérdida ni cuentan ni se retiran: las nuevas son de una BD vacía.
   const scheduled = await db
-    .select({ id: databaseBackup.id, projectId: databaseBackup.projectId })
+    .select({
+      id: databaseBackup.id,
+      projectId: databaseBackup.projectId,
+      createdAt: databaseBackup.createdAt,
+      dataLostAt: managedDatabase.dataLostAt,
+    })
     .from(databaseBackup)
-    .where(and(eq(databaseBackup.kind, 'scheduled'), eq(databaseBackup.status, 'ok')))
+    .leftJoin(managedDatabase, eq(managedDatabase.projectId, databaseBackup.projectId))
+    .where(
+      and(
+        isNotNull(databaseBackup.projectId),
+        eq(databaseBackup.kind, 'scheduled'),
+        eq(databaseBackup.status, 'ok'),
+      ),
+    )
     .orderBy(asc(databaseBackup.projectId), desc(databaseBackup.createdAt));
   const seen = new Map<string, number>();
   for (const row of scheduled) {
-    const key = row.projectId ?? 'sin-proyecto';
+    if (row.dataLostAt && row.createdAt < row.dataLostAt) continue;
+    const key = row.projectId!;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
     if (n > BACKUP_RETENTION.scheduledKeep) doomed.add(row.id);
@@ -720,6 +785,10 @@ export async function applyRetention(deps: BackupDeps): Promise<number> {
       ),
     )) {
     doomed.add(row.id);
+  }
+  // La copia que deshace una operación en curso no se toca, aunque se haya pedido borrarla.
+  for (const row of await db.select({ id: managedDatabase.undoBackupId }).from(managedDatabase)) {
+    if (row.id) doomed.delete(row.id);
   }
   for (const id of doomed) {
     await rm(safeFile(deps.backup.backupsDir, id), { force: true });

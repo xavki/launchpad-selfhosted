@@ -105,8 +105,8 @@ describe('filtros del push', () => {
     expect(isBranchRef('main', 'main')).toBe(false);
   });
   it('repositorio: owner/repo sin distinguir mayúsculas ni .git', () => {
-    expect(repoFullName('https://github.com/Xavki/App.git')).toBe('xavki/app');
-    expect(repoFullName('https://github.com/xavki/app')).toBe('xavki/app');
+    expect(repoFullName('https://github.com/Usuario/App.git')).toBe('usuario/app');
+    expect(repoFullName('https://github.com/usuario/app')).toBe('usuario/app');
   });
 });
 

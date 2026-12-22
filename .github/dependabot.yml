@@ -1,0 +1,33 @@
+# Una propuesta al mes por tipo de dependencia, sin saltos de versión mayor: el proyecto está en mantenimiento. Los
+# avisos de seguridad de GitHub llegan aparte, en cuanto se publican.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      npm:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker
+    directories: [/apps/api, /apps/worker, /apps/web, /infra/caddy]
+    schedule:
+      interval: monthly
+    groups:
+      imagenes:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      acciones:
+        patterns: ['*']

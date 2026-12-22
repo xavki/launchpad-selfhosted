@@ -55,9 +55,9 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## Dependencias npm
 
 No se copian en el repositorio: las instala `pnpm install` según `pnpm-lock.yaml`, cada una con su licencia.
-Revisión del 2026-12-09 (`pnpm licenses list`): las de producción son MIT, ISC, Apache-2.0, BSD-2/3-Clause, 0BSD
-y Unlicense; las de desarrollo añaden BlueOak-1.0.0, MPL-2.0 y CC-BY-4.0 (datos de `caniuse-lite`). Ninguna es
-copyleft fuerte.
+Revisión del 2026-12-22 (`pnpm licenses list`): las de producción son MIT, ISC, Apache-2.0, BSD-3-Clause, 0BSD y
+Unlicense; las de desarrollo añaden BSD-2-Clause, BlueOak-1.0.0, MPL-2.0 y CC-BY-4.0 (datos de `caniuse-lite`).
+Ninguna es copyleft fuerte.
 
 ## Imágenes de contenedor
 

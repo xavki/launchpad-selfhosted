@@ -1,7 +1,7 @@
 import { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deployment, project } from '@launchpad/db';
 import { BUILD_QUEUE, type Deployment, type JobData, type Project } from '@launchpad/shared';
 import {
@@ -44,7 +44,7 @@ async function setup() {
     method: 'POST',
     url: '/api/projects',
     headers: { cookie, origin: WEB_ORIGIN },
-    payload: { name: 'app', repoUrl: 'https://github.com/xavki/app', subdomain: 'app' },
+    payload: { name: 'app', repoUrl: 'https://github.com/usuario/app', subdomain: 'app' },
   });
   const proj = res.json<Project>();
   await ctx.db.update(project).set({ redeployRequested: true }).where(eq(project.id, proj.id));
@@ -159,6 +159,16 @@ describe('rollback', () => {
     expect((await rollback(old.id)).statusCode).toBe(409);
     const [row] = await ctx.db.select().from(project).where(eq(project.id, proj.id));
     expect(row).toMatchObject({ autoDeploy: true, redeployRequested: true });
+  });
+
+  it('si la cola falla: 503, y el deploy automático y el push pendiente siguen como estaban', async () => {
+    const { proj, old } = await setup();
+    vi.spyOn(ctx.app.deployQueue, 'enqueue').mockRejectedValueOnce(new Error('Redis caído'));
+    expect((await rollback(old.id)).statusCode).toBe(503);
+    const [row] = await ctx.db.select().from(project).where(eq(project.id, proj.id));
+    expect(row).toMatchObject({ autoDeploy: true, redeployRequested: true });
+    // Y se puede repetir.
+    expect((await rollback(old.id)).statusCode).toBe(201);
   });
 
   it('404, 401 sin sesión y 403 desde otro origen (CSRF)', async () => {

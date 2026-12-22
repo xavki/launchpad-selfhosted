@@ -1,20 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Loader2, Pencil, Plus, Route, Trash2 } from 'lucide-react';
 import {
   createExternalRouteSchema,
   type ExternalRoute,
   type ExternalRouteAction,
 } from '@launchpad/shared';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { ErrorText, QueryError } from '@/components/error-text';
+import { PageHeading } from '@/components/page-heading';
+import { TextField } from '@/components/text-field';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,13 +21,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { api, ApiClientError, errorMessage } from '@/lib/api';
+import { api, ApiClientError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { useFocusFirstError } from '@/lib/use-focus-first-error';
 
-// Rutas externas: <subdominio> → un servicio de la VM que no despliega Launchpad (p. ej. el proxy de
-// Nebula), por una red Docker dedicada. El worker crea la red y aplica la ruta; aquí se ve su estado, la
+// Rutas externas: <subdominio> → un servicio de la VM que no despliega Launchpad (p. ej. el proxy de otra
+// aplicación), por una red Docker dedicada. El worker crea la red y aplica la ruta; aquí se ve su estado, la
 // IP fija de Caddy en esa red (para el trusted_proxies del destino) y el registro de cambios.
 
 const ACTION_LABELS: Record<ExternalRouteAction, string> = {
@@ -58,22 +52,27 @@ export function ExternalRoutesPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold">
+        <PageHeading title="Rutas externas">
           <Route className="size-5" /> Rutas externas
-        </h1>
+        </PageHeading>
         <Button onClick={() => setEditing('new')}>
           <Plus /> Nueva ruta
         </Button>
       </div>
       <p className="text-muted-foreground text-sm">
-        Un subdominio de Launchpad que lleva a un servicio de la VM que no despliega Launchpad.
+        Un subdominio de Launchpad que lleva a un servicio del servidor que no despliega Launchpad.
         Caddy pone el HTTPS (certificado comodín) y reenvía por una red dedicada, a la que solo se
         conecta Caddy por parte de Launchpad. Cada vez que Caddy recarga su configuración (un
         deploy, un cambio de ruta) se cortan las conexiones largas en curso (SSE, WebSockets): los
         clientes se reconectan solos.
       </p>
 
-      {routes.isError && <p className="text-destructive text-sm">{errorMessage(routes.error)}</p>}
+      {routes.isPending && (
+        <p className="text-muted-foreground flex items-center gap-2 text-sm">
+          <Loader2 className="size-4 animate-spin" /> Cargando rutas…
+        </p>
+      )}
+      <QueryError query={routes}>No se pudieron cargar las rutas: </QueryError>
       {routes.data?.length === 0 && (
         <p className="text-muted-foreground text-sm">Todavía no hay rutas externas.</p>
       )}
@@ -85,9 +84,10 @@ export function ExternalRoutesPage() {
                 href={r.url}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-1 font-medium hover:underline"
+                className="flex min-w-0 items-center gap-1 font-medium hover:underline"
               >
-                {r.url} <ExternalLink className="size-3.5" />
+                <h2 className="min-w-0 font-medium break-all">{r.url}</h2>
+                <ExternalLink className="size-3.5 shrink-0" />
               </a>
               <div className="flex items-center gap-1">
                 <RouteStatus route={r} />
@@ -120,10 +120,12 @@ export function ExternalRoutesPage() {
                 {r.networkSubnet ? ` (${r.networkSubnet})` : ''}
               </dd>
               <dt className="text-muted-foreground">IP de Caddy</dt>
-              <dd className="font-mono">{r.caddyIp ?? 'pendiente (el worker crea la red)'}</dd>
+              <dd className="font-mono break-words">
+                {r.caddyIp ?? 'pendiente (el worker crea la red)'}
+              </dd>
             </dl>
             {r.error && <p className="text-destructive text-xs break-words">{r.error}</p>}
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-xs break-words">
               En el servicio de destino: declara <code>{r.networkName}</code> como red externa en su
               compose y confía solo en <code>{r.caddyIp ?? 'la IP de Caddy'}</code> como proxy
               (trusted_proxies) para tomar la IP del cliente de <code>X-Forwarded-For</code>.
@@ -134,6 +136,7 @@ export function ExternalRoutesPage() {
 
       <section className="space-y-2">
         <h2 className="text-lg font-medium">Registro de cambios</h2>
+        <QueryError query={audit}>No se pudo cargar el registro: </QueryError>
         {audit.data?.length === 0 && (
           <p className="text-muted-foreground text-sm">Sin cambios todavía.</p>
         )}
@@ -144,7 +147,7 @@ export function ExternalRoutesPage() {
                 key={e.id}
                 className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
               >
-                <span className="flex items-center gap-2">
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <Badge variant="outline">{ACTION_LABELS[e.action]}</Badge>
                   <span className="font-mono text-xs break-all">{e.detail}</span>
                 </span>
@@ -213,9 +216,12 @@ function ExternalRouteFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  // Guardando: cerrar el diálogo no cancelaría la petición.
+  const saving = useIsMutating({ mutationKey: ['save-external-route'] }) > 0;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+      {/* Un clic fuera, sin querer, perdería lo escrito. */}
+      <DialogContent onInteractOutside={(event) => event.preventDefault()}>
         {open && <ExternalRouteForm route={route} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
@@ -231,8 +237,10 @@ function ExternalRouteForm({ route, onDone }: { route?: ExternalRoute; onDone: (
     upstreamPort: String(route?.upstreamPort ?? ''),
   });
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const form = useFocusFirstError(fieldErrors);
 
   const save = useMutation({
+    mutationKey: ['save-external-route'],
     mutationFn: (input: Parameters<typeof api.createExternalRoute>[0]) =>
       route ? api.updateExternalRoute(route.id, input) : api.createExternalRoute(input),
     onSuccess: async () => {
@@ -266,13 +274,11 @@ function ExternalRouteForm({ route, onDone }: { route?: ExternalRoute; onDone: (
     save.mutate(result.data);
   }
 
-  const generalError =
-    save.isError && !(save.error instanceof ApiClientError && save.error.body.issues)
-      ? errorMessage(save.error)
-      : null;
+  // Los errores de un campo se ven junto a él; el resto, abajo.
+  const byField = save.error instanceof ApiClientError && save.error.body.issues;
 
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <form ref={form} onSubmit={onSubmit} noValidate className="space-y-4">
       <DialogHeader>
         <DialogTitle>{route ? `Editar ${route.subdomain}` : 'Nueva ruta externa'}</DialogTitle>
         <DialogDescription>
@@ -280,36 +286,22 @@ function ExternalRouteForm({ route, onDone }: { route?: ExternalRoute; onDone: (
           esté conectado a la red.
         </DialogDescription>
       </DialogHeader>
-      {FIELDS.map((field) => {
-        const error = fieldErrors[field.name];
-        return (
-          <div key={field.name} className="space-y-1.5">
-            <Label htmlFor={`ext-${field.name}`}>{field.label}</Label>
-            <Input
-              id={`ext-${field.name}`}
-              type={field.name === 'upstreamPort' ? 'number' : 'text'}
-              placeholder={field.placeholder}
-              value={values[field.name]}
-              onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={`ext-${field.name}-help`}
-            />
-            <p
-              id={`ext-${field.name}-help`}
-              className={error ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}
-            >
-              {error ?? field.hint}
-            </p>
-          </div>
-        );
-      })}
-      {generalError && (
-        <p role="alert" className="text-destructive text-sm">
-          {generalError}
-        </p>
-      )}
+      {FIELDS.map((field) => (
+        <TextField
+          key={field.name}
+          id={`ext-${field.name}`}
+          label={field.label}
+          placeholder={field.placeholder}
+          hint={field.hint}
+          type={field.name === 'upstreamPort' ? 'number' : 'text'}
+          value={values[field.name]}
+          error={fieldErrors[field.name]}
+          onChange={(value) => setValues((v) => ({ ...v, [field.name]: value }))}
+        />
+      ))}
+      <ErrorText error={byField ? null : save.error} />
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
+        <Button type="button" variant="outline" onClick={onDone} disabled={save.isPending}>
           Cancelar
         </Button>
         <Button type="submit" disabled={save.isPending}>
@@ -338,28 +330,21 @@ function DeleteExternalRouteDialog({
     },
   });
   return (
-    <AlertDialog open={route !== null} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>¿Borrar la ruta {route?.subdomain}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {route?.url} dejará de llevar a {route?.upstreamHost}:{route?.upstreamPort} (responderá
-            404). La red {route?.networkName} no se borra: el destino la usa en su compose.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {remove.isError && <p className="text-destructive text-sm">{errorMessage(remove.error)}</p>}
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => route && remove.mutate(route.id)}
-            disabled={remove.isPending}
-          >
-            {remove.isPending && <Loader2 className="animate-spin" />} Borrar
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      open={route !== null}
+      onClose={onClose}
+      title={`¿Borrar la ruta ${route?.subdomain}?`}
+      confirmLabel="Borrar"
+      destructive
+      action={remove}
+      onConfirm={() => route && remove.mutate(route.id)}
+    >
+      <span className="break-all">{route?.url}</span> dejará de llevar a{' '}
+      <span className="break-all">
+        {route?.upstreamHost}:{route?.upstreamPort}
+      </span>{' '}
+      (responderá 404). La red {route?.networkName} no se borra: el destino la usa en su compose.
+    </ConfirmDialog>
   );
 }
 

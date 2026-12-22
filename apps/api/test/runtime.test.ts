@@ -56,7 +56,12 @@ async function createProject(payload: Record<string, unknown> = {}) {
     method: 'POST',
     url: '/api/projects',
     headers: headers(),
-    payload: { name: 'app', repoUrl: 'https://github.com/xavki/app', subdomain: 'app', ...payload },
+    payload: {
+      name: 'app',
+      repoUrl: 'https://github.com/usuario/app',
+      subdomain: 'app',
+      ...payload,
+    },
   });
 }
 
@@ -190,6 +195,9 @@ describe('parar, arrancar, borrar y cambiar de subdominio encolan trabajo para e
     await ctx.db.update(deployment).set({ status: 'failed' });
     expect((await del()).statusCode).toBe(204);
     expect(await jobs()).toContainEqual({ kind: 'cleanup', projectId: p.id });
+    // Se encola antes de borrar el proyecto, y el worker no limpia uno que siga en la BD: necesita un margen.
+    const [cleanup] = await queue.getJobs(['delayed']);
+    expect(cleanup?.data).toEqual({ kind: 'cleanup', projectId: p.id });
   });
 
   it('cambiar el subdominio encola una sincronización; cambiar otra cosa, no', async () => {

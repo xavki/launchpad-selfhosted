@@ -44,6 +44,7 @@ export interface TestContextOptions {
   monitoring?: BuildAppOptions['monitoring'];
   services?: BuildAppOptions['services'];
   database?: BuildAppOptions['database'];
+  webhooks?: BuildAppOptions['webhooks'];
   logger?: BuildAppOptions['logger'];
 }
 
@@ -66,6 +67,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
     monitoring: options.monitoring,
     services: options.services,
     database: options.database,
+    webhooks: options.webhooks,
   });
   await app.ready();
   return {

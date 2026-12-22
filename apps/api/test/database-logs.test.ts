@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { managedDatabase } from '@launchpad/db';
+import { managedDatabase, session } from '@launchpad/db';
 import {
   dbLogInterestKey,
   dbLogStreamKey,
@@ -62,7 +62,7 @@ function call(method: 'GET' | 'POST', url: string, payload?: object) {
 async function readyProject(name = 'db-logs') {
   const created = await call('POST', '/api/projects', {
     name,
-    repoUrl: `https://github.com/xavki/${name}`,
+    repoUrl: `https://github.com/usuario/${name}`,
     subdomain: name,
   });
   const proj = created.json<Project>();
@@ -127,6 +127,15 @@ describe('logs de la BD en vivo (SSE)', () => {
     await client.ended;
     expect(client.events.at(-1)?.event).toBe('end');
   });
+
+  it('SEGURIDAD: se corta cuando la sesión deja de valer', async () => {
+    const proj = await readyProject();
+    const client = await openSse(`${baseUrl}/api/projects/${proj.id}/database-logs`, { cookie });
+    await client.waitFor((c) => c.events.some((e) => e.event === 'info'));
+    await ctx.db.delete(session);
+    await client.ended;
+    expect(client.events.map((e) => e.event)).toEqual(['info']);
+  }, 5000);
 
   it('409 si la BD no está lista, 401 sin sesión y tope de visores', async () => {
     const proj = await readyProject();

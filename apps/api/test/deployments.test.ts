@@ -63,7 +63,12 @@ async function createProject(name = 'mi-app'): Promise<Project> {
     method: 'POST',
     url: '/api/projects',
     headers: { cookie, origin: WEB_ORIGIN },
-    payload: { name, repoUrl: `https://github.com/xavki/${name}`, subdomain: name, branch: 'dev' },
+    payload: {
+      name,
+      repoUrl: `https://github.com/usuario/${name}`,
+      subdomain: name,
+      branch: 'dev',
+    },
   });
   expect(response.statusCode).toBe(201);
   return response.json<Project>();
@@ -392,6 +397,26 @@ describe('GET /api/deployments/:id/logs (SSE)', () => {
     await client.ended;
     expect(lines(client)).toEqual(['empezando']);
     expect(client.events.at(-1)).toEqual({ event: 'end', data: '{"status":"failed"}' });
+  });
+
+  it('SEGURIDAD: al cerrar la sesión se corta, aunque el build no pare de escribir', async () => {
+    const proj = await createProject();
+    const dep = (await deploy(proj.id)).json<Deployment>();
+    const client = await sse(dep.id);
+    const writer = setInterval(() => void xadd(dep.id, { type: 'line', line: 'más' }), 20);
+    try {
+      await client.waitFor((c) => lines(c).length > 0);
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/api/auth/logout',
+        headers: { cookie, origin: WEB_ORIGIN },
+      });
+      let cut = false;
+      void client.ended.then(() => (cut = true));
+      await expect.poll(() => cut, { timeout: 3000 }).toBe(true);
+    } finally {
+      clearInterval(writer);
+    }
   });
 
   it('valida antes de abrir el stream: 401, 404 y Last-Event-ID inválido', async () => {

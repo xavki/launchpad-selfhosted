@@ -5,7 +5,7 @@ import { Queue } from 'bullmq';
 import { eq, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deployment, project, webhookDelivery } from '@launchpad/db';
+import { deployment, managedDatabase, project, webhookDelivery } from '@launchpad/db';
 import {
   BUILD_QUEUE,
   type JobData,
@@ -77,7 +77,12 @@ async function createProject(app = ctx, payload: Record<string, unknown> = {}) {
     method: 'POST',
     url: '/api/projects',
     headers: { cookie: c, origin: WEB_ORIGIN },
-    payload: { name: 'app', repoUrl: 'https://github.com/xavki/app', subdomain: 'app', ...payload },
+    payload: {
+      name: 'app',
+      repoUrl: 'https://github.com/usuario/app',
+      subdomain: 'app',
+      ...payload,
+    },
   });
   expect(res.statusCode).toBe(201);
   const proj = res.json<Project>();
@@ -176,6 +181,62 @@ describe('entregas válidas', () => {
     expect(await jobs()).toHaveLength(1);
   });
 
+  it('con la cola caída: 503, y el reenvío del mismo GUID sí despliega', async () => {
+    const { proj, secret } = await createProject();
+    const id = randomUUID();
+    vi.spyOn(ctx.app.deployQueue, 'enqueue').mockRejectedValueOnce(new Error('Redis caído'));
+    const failed = await send(proj.id, { secret, delivery: id });
+    expect(failed.statusCode).toBe(503);
+    expect(await delivery(id)).toMatchObject({ outcome: 'queue_unavailable' });
+
+    const again = await send(proj.id, { secret, delivery: id });
+    expect(again.json()).toEqual({ status: 'queued' });
+    expect((await deployments(proj.id)).map((d) => d.status).sort()).toEqual(['failed', 'queued']);
+    expect(await jobs()).toHaveLength(1);
+    // Ya procesada: a partir de aquí, duplicada.
+    expect((await send(proj.id, { secret, delivery: id })).json()).toEqual({ status: 'duplicate' });
+  });
+
+  it('una entrega que se quedó a medias (murió la API) se puede reenviar; una que está en curso, no', async () => {
+    const { proj, secret } = await createProject();
+    const [cut, ongoing] = [randomUUID(), randomUUID()];
+    await ctx.db.insert(webhookDelivery).values([
+      {
+        id: cut,
+        projectId: proj.id,
+        event: 'push',
+        receivedAt: new Date(Date.now() - 2 * 60_000),
+      },
+      { id: ongoing, projectId: proj.id, event: 'push' },
+    ]);
+    expect((await send(proj.id, { secret, delivery: ongoing })).json()).toEqual({
+      status: 'duplicate',
+    });
+    expect((await send(proj.id, { secret, delivery: cut })).json()).toEqual({ status: 'queued' });
+  });
+
+  it.each(['restore', 'import'] as const)(
+    'push durante «%s» de la BD: se queda pendiente en vez de desplegar',
+    async (operation) => {
+      const { proj, secret } = await createProject();
+      await ctx.db.insert(managedDatabase).values({
+        projectId: proj.id,
+        status: 'ready',
+        operation,
+        image: 'postgres:17',
+        appPasswordEnc: 'x',
+        cpus: 0.5,
+        memoryMb: 512,
+      });
+      const res = await send(proj.id, { secret });
+      expect(res.statusCode).toBe(202);
+      expect(res.json()).toEqual({ status: 'coalesced' });
+      expect(await deployments(proj.id)).toEqual([]);
+      const [row] = await ctx.db.select().from(project).where(eq(project.id, proj.id));
+      expect(row!.redeployRequested).toBe(true);
+    },
+  );
+
   it('push durante otro deploy: se agrupa (un solo aviso pendiente, ningún deploy más ahora)', async () => {
     const { proj, secret } = await createProject();
     expect((await send(proj.id, { secret })).statusCode).toBe(202);
@@ -209,7 +270,7 @@ describe('pushes que NO despliegan', () => {
 
   it('repositorio con otras mayúsculas o .git en la URL del proyecto: sí coincide', async () => {
     const { proj, secret } = await createProject(ctx, {
-      repoUrl: 'https://github.com/Xavki/App.git',
+      repoUrl: 'https://github.com/Usuario/App.git',
     });
     expect((await send(proj.id, { secret })).json()).toEqual({ status: 'queued' });
   });
@@ -272,7 +333,7 @@ describe('SEGURIDAD: firma y existencia del proyecto', () => {
       method: 'POST',
       url: '/api/projects',
       headers: { cookie, origin: WEB_ORIGIN },
-      payload: { name: 'sin', repoUrl: 'https://github.com/xavki/sin', subdomain: 'sin' },
+      payload: { name: 'sin', repoUrl: 'https://github.com/usuario/sin', subdomain: 'sin' },
     });
     const cases = [
       await send(proj.id, { secret: 'secreto-equivocado' }),
@@ -372,7 +433,7 @@ describe('SEGURIDAD: límites de peticiones', () => {
     const { proj, secret } = await createProject(limited, {
       name: 'app2',
       subdomain: 'app2',
-      repoUrl: 'https://github.com/xavki/app2',
+      repoUrl: 'https://github.com/usuario/app2',
     });
     for (let i = 0; i < 10; i++)
       await send(proj.id, { secret: 'mal', ip: `198.51.100.${i}` }, limited);
@@ -451,7 +512,7 @@ describe('gestión del secreto', () => {
         method: 'POST',
         url: '/api/projects',
         headers: { cookie: c, origin: WEB_ORIGIN },
-        payload: { name: 'nokey', repoUrl: 'https://github.com/xavki/nokey', subdomain: 'nokey' },
+        payload: { name: 'nokey', repoUrl: 'https://github.com/usuario/nokey', subdomain: 'nokey' },
       });
       const id = p.json<Project>().id;
       const res = await noKey.app.inject({

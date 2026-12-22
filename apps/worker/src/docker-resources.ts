@@ -4,7 +4,7 @@ import { firstFreeSubnet } from './cidr';
 // Recursos de Docker que crea Launchpad (contenedores de apps, sondas y redes de proyecto) y la
 // comprobación de PROPIEDAD antes de tocarlos.
 //
-// El worker comparte el Docker de la VM con otros servicios (Nebula, n8n...). Antes de parar, borrar
+// El worker comparte el Docker de la VM con otros servicios (n8n, una base de datos...). Antes de parar, borrar
 // o desconectar algo comprueba, con los datos que devuelve Docker (no con lo que cree que hay):
 //   1. el nombre exacto esperado (no un prefijo),
 //   2. la etiqueta launchpad.managed=true y el rol (app, probe, network; y en la Fase 7 db, db-network
@@ -301,6 +301,10 @@ export async function ensureDbVolume(docker: Docker, projectId: string, name: st
   }
   await docker.createVolume({ Name: name, Labels: ownedLabels('db-volume', projectId) });
   return name;
+}
+
+export async function dbVolumeExists(docker: Docker, name: string): Promise<boolean> {
+  return (await inspectVolume(docker, name)) !== null;
 }
 
 // Borra el volumen de datos (¡los datos!). Solo lo llaman el borrado explícito de la BD y la limpieza de un

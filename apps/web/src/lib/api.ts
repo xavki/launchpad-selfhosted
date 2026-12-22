@@ -40,6 +40,18 @@ export class ApiClientError extends Error {
   }
 }
 
+// Una respuesta sin el cuerpo de error estándar no la ha dado la API, sino el proxy que tiene delante.
+function toClientError(status: number, data: unknown): ApiClientError {
+  if (data && typeof data === 'object' && 'message' in data) {
+    return new ApiClientError(status, data as ApiError);
+  }
+  const message =
+    status >= 502 && status <= 504
+      ? `Launchpad no responde (${status}): puede estar reiniciándose. Inténtalo en unos segundos`
+      : `Error ${status}`;
+  return new ApiClientError(status, { error: 'HTTP_ERROR', message });
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   // Mismo origen (Vite reenvía /api a la API): la cookie httpOnly viaja sola, sin tocarla desde JS.
   const response = await fetch(`/api${path}`, {
@@ -47,19 +59,33 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // Sin límite, una API colgada sería un «Cargando…» sin fin.
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (response.status === 204) return undefined as T;
 
-  const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const apiError =
-      data && typeof data === 'object' && 'message' in data
-        ? (data as ApiError)
-        : { error: 'HTTP_ERROR', message: `Error ${response.status}` };
-    throw new ApiClientError(response.status, apiError);
+    throw toClientError(response.status, await response.json().catch(() => null));
   }
-  return data as T;
+  // Sin catch: una respuesta que llega cortada es un error, no unos datos vacíos.
+  return (await response.json()) as T;
+}
+
+// EventSource no dice por qué no ha podido conectar: se repite la petición solo para leer el motivo.
+// null = ahora sí contesta (era pasajero).
+export async function streamProblem(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  try {
+    const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
+    if (response.ok) return null;
+    return errorMessage(toClientError(response.status, await response.json().catch(() => null)));
+  } catch (error) {
+    return errorMessage(error);
+  } finally {
+    // Si contestó bien, es un stream que no acaba: hay que soltarlo.
+    controller.abort();
+  }
 }
 
 export const api = {
@@ -73,7 +99,14 @@ export const api = {
     }
   },
   login: (input: LoginInput) => request<SessionInfo>('POST', '/auth/login', input),
-  logout: () => request<void>('POST', '/auth/logout'),
+  logout: async (): Promise<void> => {
+    try {
+      await request<void>('POST', '/auth/logout');
+    } catch (error) {
+      // Si la sesión ya había caducado, ya se está fuera: no es un error.
+      if (!(error instanceof ApiClientError && error.status === 401)) throw error;
+    }
+  },
 
   listProjects: () => request<Project[]>('GET', '/projects'),
   getProject: (id: string) => request<Project>('GET', `/projects/${encodeURIComponent(id)}`),
@@ -83,7 +116,7 @@ export const api = {
   // Con BD gestionada hay que escribir el nombre del proyecto (confirmName).
   deleteProject: (id: string, confirm?: { confirmName: string; finalBackup: boolean }) =>
     request<void>('DELETE', `/projects/${encodeURIComponent(id)}`, confirm),
-  // BD gestionada (Fase 7).
+  // BD gestionada.
   getDatabase: (id: string) =>
     request<{ database: ManagedDatabaseInfo | null }>(
       'GET',
@@ -116,7 +149,7 @@ export const api = {
       confirmName,
       finalBackup,
     }),
-  // Copias de seguridad, importación y actualización (Fase 7b).
+  // Copias de seguridad, importación y actualización.
   getDatabaseBackups: (id: string) =>
     request<DatabaseBackupInfo[]>('GET', `/projects/${encodeURIComponent(id)}/database/backups`),
   createDatabaseBackup: (id: string) =>
@@ -139,24 +172,22 @@ export const api = {
   getOrphanBackups: () => request<DatabaseBackupInfo[]>('GET', '/database-backups/orphans'),
   deleteOrphanBackup: (backupId: string) =>
     request<void>('DELETE', `/database-backups/${encodeURIComponent(backupId)}`),
-  // El dump va como cuerpo binario: fetch envía el File en streaming.
-  importDatabaseDump: async (id: string, file: File) => {
-    const response = await fetch(`/api/projects/${encodeURIComponent(id)}/database/import`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/octet-stream' },
-      body: file,
-    });
-    const data: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const apiError =
-        data && typeof data === 'object' && 'message' in data
-          ? (data as ApiError)
-          : { error: 'HTTP_ERROR', message: `Error ${response.status}` };
-      throw new ApiClientError(response.status, apiError);
-    }
-    return data as { status: string; format: string };
-  },
+  // El dump va como cuerpo binario. Con XMLHttpRequest y no con fetch porque puede pesar cientos de MB y
+  // fetch no informa de cuánto lleva subido.
+  importDatabaseDump: (id: string, file: File, onProgress: (percent: number) => void) =>
+    new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/projects/${encodeURIComponent(id)}/database/import`);
+      xhr.setRequestHeader('content-type', 'application/octet-stream');
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = (event) =>
+        onProgress(Math.floor((event.loaded / Math.max(event.total, 1)) * 100));
+      xhr.onload = () =>
+        xhr.status < 400 ? resolve() : reject(toClientError(xhr.status, xhr.response));
+      // El mismo tipo de error que da fetch cuando no hay conexión.
+      xhr.onerror = () => reject(new TypeError('sin conexión'));
+      xhr.send(file);
+    }),
   rotateDatabasePassword: (id: string) =>
     request<{ deploymentId: string | null }>(
       'POST',
@@ -204,7 +235,7 @@ export const api = {
     request<Deployment>('POST', `/projects/${encodeURIComponent(projectId)}/deployments`),
   getDeployment: (id: string) =>
     request<Deployment>('GET', `/deployments/${encodeURIComponent(id)}`),
-  // Monitorización (Fase 6).
+  // Monitorización.
   getMetrics: (projectId: string) =>
     request<MetricsResponse>('GET', `/projects/${encodeURIComponent(projectId)}/metrics`),
   appLogsUrl: (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/app-logs`,
@@ -225,7 +256,7 @@ export const api = {
   deleteExternalRoute: (id: string) =>
     request<void>('DELETE', `/external-routes/${encodeURIComponent(id)}`),
   sendTestAlert: () => request<{ status: string }>('POST', '/alerts/test'),
-  // Servicios del servidor (Fase 6b), solo lectura.
+  // Servicios del servidor, solo lectura.
   getServices: () => request<ServicesResponse>('GET', '/services'),
   getServiceLogAudit: () => request<ServiceLogAuditEntry[]>('GET', '/services/log-audit'),
   enableServiceLogs: (name: string) =>
@@ -240,7 +271,19 @@ export const api = {
 };
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiClientError) return error.message;
+  if (error instanceof ApiClientError) {
+    const { error: code, message, issues = [] } = error.body;
+    // «Datos inválidos» no dice qué corregir: los detalles van aparte.
+    if (issues.length > 0) return `${message}: ${issues.map((i) => i.message).join('. ')}`;
+    // Lo primero que ve quien instala Launchpad y entra por otra dirección.
+    if (code === 'CSRF_REJECTED') {
+      return `${message}: entra por la dirección configurada en WEB_ORIGIN, o corrígela en el servidor`;
+    }
+    return message;
+  }
+  if (error instanceof DOMException && error.name === 'TimeoutError') {
+    return 'Launchpad no ha contestado a tiempo. Si era una acción, puede que se haya hecho: compruébalo antes de repetirla';
+  }
   if (error instanceof TypeError) return 'No se pudo conectar con la API';
   return 'Error inesperado';
 }

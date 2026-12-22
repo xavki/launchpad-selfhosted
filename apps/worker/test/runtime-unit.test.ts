@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import type Docker from 'dockerode';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -9,9 +12,11 @@ import { jobDataSchema } from '@launchpad/shared';
 import {
   CaddyClient,
   projectIdFromRouteId,
+  projectRouteId,
   proxyRoute,
   routeUpstream,
   stoppedRoute,
+  type CaddyRoute,
 } from '../src/caddy';
 import { firstFreeSubnet, parseCidr } from '../src/cidr';
 import {
@@ -30,8 +35,9 @@ import {
   projectNetworkName,
 } from '../src/docker-resources';
 import { loadEnv } from '../src/env';
-import { demux } from '../src/health';
+import { demux, waitUntilReady } from '../src/health';
 import { sameRoute } from '../src/reconcile';
+import { safeEnv } from '../src/run-command';
 
 const PROJECT = '0b1e2c3d-4f50-4a61-8b72-9c8d7e6f5a4b';
 const DEPLOY = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -49,6 +55,20 @@ function spec(healthcheck: Docker.HealthConfig | null = null) {
   });
 }
 
+describe('waitUntilReady', () => {
+  // Cortarla aquí partiría un secreto que quedase justo en el corte, y ya nadie lo reconocería para ocultarlo.
+  it('SEGURIDAD: el error de un healthcheck lleva su salida entera (la corta quien la oculta)', async () => {
+    const output = `${'0'.repeat(290)}clave-muy-secreta`;
+    const Health = { Status: 'unhealthy', Log: [{ Output: output }] };
+    const inspect = async () => ({ RestartCount: 0, State: { Running: true, Health } });
+    const docker = { getContainer: () => ({ inspect }) } as unknown as Docker;
+    const options = { docker, containerName: 'x', timeoutMs: 1000, livenessMs: 0, log: () => {} };
+    await expect(waitUntilReady({ ...options, kind: 'image' })).rejects.toThrow(
+      `El healthcheck falló: ${output}`,
+    );
+  });
+});
+
 describe('usuario root', () => {
   it.each([
     '',
@@ -62,6 +82,8 @@ describe('usuario root', () => {
     'root:0',
     '0:root',
     ' 0 ',
+    '+0',
+    '-00:1000',
     ':1000',
   ])('"%s" es root', (user) => expect(isRootUser(user)).toBe(true));
   it.each([undefined, null])('%s (sin USER) es root', (user) =>
@@ -305,6 +327,82 @@ describe('rutas de Caddy', () => {
     ).rejects.toThrow(/no gestionado/);
   });
 
+  // Servidor TCP que responde a medias, como un Caddy que se reinicia justo entonces.
+  async function halfAnswer(thenClose: boolean, run: (client: CaddyClient) => Promise<void>) {
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[{"@id"');
+        if (thenClose) setTimeout(() => socket.destroy(), 50);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await run(new CaddyClient({ adminUrl: `http://127.0.0.1:${port}`, timeoutMs: 300 }));
+    } finally {
+      server.close();
+    }
+  }
+
+  it('una respuesta de Caddy cortada a la mitad es un error, no una espera sin fin', async () => {
+    await halfAnswer(true, async (client) => {
+      await expect(client.listRoutes()).rejects.toThrow(/Admin API de Caddy no disponible/);
+    });
+  }, 5000);
+
+  it('una respuesta de Caddy que no termina de llegar falla al agotar su plazo', async () => {
+    await halfAnswer(false, async (client) => {
+      await expect(client.listRoutes()).rejects.toThrow(/no respondió en 300 ms/);
+    });
+  }, 5000);
+
+  // Admin API mínima que guarda las rutas. Tarda un poco en contestar: dos escrituras a la vez se cruzan.
+  async function withRoutes(run: (client: CaddyClient, routes: CaddyRoute[]) => Promise<void>) {
+    const routes: CaddyRoute[] = [];
+    const server = createHttpServer(async (req, res) => {
+      const body = await text(req);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const at = routes.findIndex((route) => req.url === `/id/${route['@id']}`);
+      if (req.method === 'PUT') routes.unshift(JSON.parse(body) as CaddyRoute);
+      else if (at === -1) res.statusCode = 404;
+      else if (req.method === 'PATCH') routes[at] = JSON.parse(body) as CaddyRoute;
+      else if (req.method === 'DELETE') routes.splice(at, 1);
+      res.end(req.method === 'GET' && at !== -1 ? JSON.stringify(routes[at]) : '');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await run(new CaddyClient({ adminUrl: `http://127.0.0.1:${port}` }), routes);
+    } finally {
+      server.close();
+    }
+  }
+
+  it('dos escrituras a la vez de una ruta no la duplican: queda la última', async () => {
+    await withRoutes(async (client, routes) => {
+      await Promise.all([
+        client.upsertRoute(proxyRoute(PROJECT, 'a.b', 'vieja:1')),
+        client.upsertRoute(proxyRoute(PROJECT, 'a.b', 'nueva:1')),
+      ]);
+      expect(routes.map(routeUpstream)).toEqual(['nueva:1']);
+    });
+  });
+
+  it('reponer una ruta que faltaba no pisa la que un job acaba de poner', async () => {
+    await withRoutes(async (client, routes) => {
+      const [, added] = await Promise.all([
+        client.upsertRoute(proxyRoute(PROJECT, 'a.b', 'nueva:1')),
+        client.addMissingRoute(proxyRoute(PROJECT, 'a.b', 'vieja:1')),
+      ]);
+      expect(added).toBe(false);
+      expect(routes.map(routeUpstream)).toEqual(['nueva:1']);
+      await client.deleteRoute(projectRouteId(PROJECT));
+      expect(await client.addMissingRoute(proxyRoute(PROJECT, 'a.b', 'vieja:1'))).toBe(true);
+      expect(routes.map(routeUpstream)).toEqual(['vieja:1']);
+    });
+  });
+
   it('ruta de proxy y página de detenida (503)', () => {
     const proxy = proxyRoute(PROJECT, 'app.example.com', `lp-app-${DEPLOY}:3000`);
     expect(routeUpstream(proxy)).toBe(`lp-app-${DEPLOY}:3000`);
@@ -372,7 +470,7 @@ describe('configuración del worker', () => {
     });
   });
   it.each([
-    ['BASE_DOMAIN', 'Xavki.dev:443'],
+    ['BASE_DOMAIN', 'Example.com:443'],
     ['APP_SUBNET_POOL', '10.202.0.0/24'],
     ['APP_MEMORY_MB', '0'],
     ['CADDY_ADMIN_URL', 'https://caddy:2019'],
@@ -424,7 +522,7 @@ describe('SEGURIDAD: la Admin API (2019) nunca se publica desde el contenedor de
   });
 });
 
-describe('docker-compose.prod.yml (Fase 8a)', () => {
+describe('docker-compose.prod.yml', () => {
   // IMPORTANTE: nunca se valida este fichero contra el .env real del repo — "env_file: .env" se
   // resuelve contra el directorio del proyecto, no contra --env-file, así que un `docker compose
   // config` lanzado desde la raíz del repo imprimiría los secretos reales. Se copia el compose a un
@@ -433,39 +531,23 @@ describe('docker-compose.prod.yml (Fase 8a)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lp-compose-prod-'));
   writeFileSync(join(dir, 'docker-compose.prod.yml'), readFileSync(composeSource));
   writeFileSync(
-    join(dir, 'docker-compose.prod.fallback-8443.yml'),
-    readFileSync(new URL('../../../docker-compose.prod.fallback-8443.yml', import.meta.url)),
-  );
-  writeFileSync(
     join(dir, '.env'),
     [
       'POSTGRES_PASSWORD=fake-postgres-password',
       'LP_BASE_DOMAIN=example.invalid',
       'LP_ACME_EMAIL=fake@example.invalid',
       'CLOUDFLARE_API_TOKEN=fake-cloudflare-token-0000000000000000',
-      'MASTER_KEY=ZmFrZS1tYXN0ZXIta2V5LWZvci1jb21wb3NlLWNoZWNr',
-      // Como en la VM real (Fase 8a): el 443 ya lo usa otro servicio.
+      `MASTER_KEY=${Buffer.alloc(32, 7).toString('base64')}`,
+      'DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/123/abcdefghijklmnopqrstuvwxyz0123',
+      // El 443 lo puede estar usando otro servicio.
       'LP_HTTPS_PORT=8443',
     ].join('\n'),
   );
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  // docker compose da prioridad a las variables del propio entorno sobre las del .env del
-  // directorio: sin esto, el .env REAL del repo (cargado por vitest.config.ts con
-  // process.loadEnvFile) pisaría el .env de pega de este test en cualquier máquina que, por
-  // ejemplo, tenga LP_TLS_MODE=staging puesto para probarlo a mano (ver docs/deploy.md §2).
-  const FAKE_ENV_VARS = [
-    'POSTGRES_PASSWORD',
-    'LP_BASE_DOMAIN',
-    'LP_ACME_EMAIL',
-    'CLOUDFLARE_API_TOKEN',
-    'MASTER_KEY',
-    'LP_HTTPS_PORT',
-    'LP_HTTPS_BIND',
-    'LP_TLS_MODE',
-  ];
-  const hermeticEnv = { ...process.env };
-  for (const key of FAKE_ENV_VARS) delete hermeticEnv[key];
+  // docker compose da prioridad a las variables del propio entorno sobre las del .env del directorio, y
+  // vitest.config.ts carga el .env REAL del repo: aquí solo pasan las que Docker necesita para funcionar.
+  const hermeticEnv = safeEnv();
 
   const config = () =>
     JSON.parse(
@@ -522,15 +604,34 @@ describe('docker-compose.prod.yml (Fase 8a)', () => {
     ]);
   });
 
-  it('el compose del corte añade el 8443 hacia el mismo puerto interno, sin quitar el 443', () => {
-    const ports = caddyPorts(['docker-compose.prod.yml', 'docker-compose.prod.fallback-8443.yml'], {
-      LP_HTTPS_BIND: '10.0.0.10',
-      LP_HTTPS_PORT: '443',
+  it('con el .env mínimo, el worker recibe una configuración completa y válida', () => {
+    expect(loadEnv(config().services.worker!.environment)).toMatchObject({
+      DATABASE_URL: 'postgres://launchpad:fake-postgres-password@postgres:5432/launchpad',
+      REDIS_URL: 'redis://redis:6379',
+      BASE_DOMAIN: 'example.invalid',
+      PANEL_URL: 'https://launchpad.example.invalid',
+      CADDY_ADMIN_URL: 'http://10.201.0.2:2019',
     });
-    expect(ports.map((p) => `${p.host_ip ?? ''}:${p.published}->${p.target}`).sort()).toEqual([
-      '10.0.0.10:443->443',
-      ':8443->443',
-    ]);
+    expect(config().services.api!.environment).toMatchObject({
+      WEB_ORIGIN: 'https://launchpad.example.invalid',
+      PUBLIC_BASE_URL: 'https://example.invalid',
+    });
+  });
+
+  it('SEGURIDAD: cada secreto llega solo a quien lo usa', () => {
+    const { services } = config();
+    const receivers = (name: string) =>
+      Object.keys(services).filter((service) => services[service]!.environment?.[name]);
+    expect(receivers('CLOUDFLARE_API_TOKEN')).toEqual(['caddy']);
+    expect(receivers('DISCORD_WEBHOOK_URL')).toEqual(['worker']);
+    expect(receivers('MASTER_KEY').sort()).toEqual(['api', 'worker']);
+  });
+
+  it('las variables obligatorias están en .env.production.example', () => {
+    const example = readFileSync(new URL('../../../.env.production.example', import.meta.url));
+    writeFileSync(join(dir, 'ejemplo.env'), example);
+    const args = ['compose', '--env-file', 'ejemplo.env', '-f', 'docker-compose.prod.yml'];
+    execFileSync('docker', [...args, 'config', '--quiet'], { cwd: dir, env: hermeticEnv });
   });
 
   it('LP_TLS_MODE: por defecto production, y el .env lo puede cambiar a staging', () => {
@@ -732,8 +833,8 @@ describe('plantillas de Caddy', () => {
   });
 
   it('staging y producción escuchan en un puerto configurable (LP_HTTPS_PORT) y sin redirección en el 80', () => {
-    // El 443 no siempre está libre (Fase 8a: la VM de Oracle ya lo usa otro servicio); el 80 tampoco
-    // tiene por qué estarlo, así que la redirección automática queda desactivada.
+    // El 443 no siempre está libre (puede usarlo otro servicio del servidor); el 80 tampoco tiene por qué
+    // estarlo, así que la redirección automática queda desactivada.
     for (const mode of ['staging', 'production']) {
       const server = load(mode).apps.http.servers.lp;
       expect(server.listen).toEqual(['__HTTPS_LISTEN__']);

@@ -49,7 +49,11 @@ async function newProject() {
     method: 'POST',
     url: '/api/projects',
     headers: { cookie, origin: WEB_ORIGIN },
-    payload: { name: 'privado', repoUrl: 'https://github.com/xavki/privado', subdomain: 'privado' },
+    payload: {
+      name: 'privado',
+      repoUrl: 'https://github.com/usuario/privado',
+      subdomain: 'privado',
+    },
   });
   return res.json<Project>();
 }

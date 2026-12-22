@@ -1,181 +1,203 @@
 # Launchpad
 
-> Plataforma self-hosted para desplegar tus propias aplicaciones en tu servidor con `git push`: un
-> mini-Vercel personal, para un solo administrador.
-
 [![CI](https://github.com/xavki/launchpad-selfhosted/actions/workflows/ci.yml/badge.svg)](https://github.com/xavki/launchpad-selfhosted/actions/workflows/ci.yml)
-[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
 
-Das de alta un repositorio de GitHub y Launchpad lo clona, detecta cómo construirlo (o usa su Dockerfile),
-construye la imagen con BuildKit, la arranca en una red Docker aislada con límites de CPU/RAM y healthcheck, y la
-publica en `https://<subdominio>.<tu-dominio>` con un certificado comodín. Cambia de versión sin caída, guarda el
-historial, permite volver atrás con un clic, cifra las variables de entorno, monitoriza los contenedores, avisa
-por Discord y crea bases de datos PostgreSQL por proyecto.
+**Despliega tus propias apps en tu servidor con `git push`.** Un mini-Vercel personal, para un solo administrador.
 
-**Para quién.** Una persona que quiere desplegar **sus propios repos de confianza** en un servidor Linux propio, con
-Docker y un dominio en Cloudflare, sin depender de una plataforma externa. **No** es un SaaS multiusuario ni sirve
-para ejecutar código de terceros: hay un solo administrador y el aislamiento es el de Docker.
+_Launchpad is a small self-hosted deployment platform: a personal, single-admin take on Vercel. Push to GitHub and
+it builds your app with Docker, starts it next to the running version, waits until it answers and only then
+switches the traffic over, with HTTPS. The user interface and the documentation are in Spanish._
 
-**Cómo funciona.** La API guarda el estado en PostgreSQL y encola trabajos; un único worker clona, construye,
-arranca y registra cada versión en Caddy, que sirve todo por HTTPS.
+Haces `git push`. Launchpad clona el repositorio, construye la imagen, arranca la versión nueva junto a la anterior
+y comprueba que responde. Solo entonces le pasa el tráfico, en `https://<nombre>.tu-dominio`. Si algo falla, sigue
+sirviendo la versión que ya funcionaba.
 
-**[Instalación](docs/install.md)** · **[Arquitectura](docs/architecture.md)** · **[Seguridad](docs/security.md)** ·
-**[Limitaciones](#limitaciones-conocidas)** · **[Licencia](LICENSE)**
+**Estado: terminado, en mantenimiento.** La 1.0.0 tiene todo lo que iba a tener. A partir de aquí solo hay
+correcciones de errores y de seguridad.
 
-## Capturas
+![Lista de proyectos en el panel](docs/img/projects.jpg)
 
-Tomadas del panel en producción (diciembre de 2026).
+![Log en directo de un deploy](docs/img/deploy-logs.jpg)
 
-![Lista de proyectos (dos proyectos con repos privados, pixelados)](docs/img/projects.jpg)
+![Monitorización de una app: estado, CPU, memoria y logs](docs/img/monitoring.jpg)
 
-![Deploy lanzado por un push a GitHub: log del build y cambio de versión sin corte](docs/img/deploy-logs.jpg)
+## Para quién es, y para quién no
 
-![Monitorización: salud, reinicios, CPU, RAM y logs de la app en vivo](docs/img/monitoring.jpg)
+**Encaja** si tienes un servidor Linux con Docker y un dominio en Cloudflare, y quieres publicar en él **tus
+propios repositorios de GitHub** sin depender de una plataforma externa.
 
-## Funcionalidades
+**No encaja** si necesitas:
 
-| Área               | Detalle                                                                                                                                                                                                                                                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Build**          | Clon superficial en un directorio temporal aislado. Usa el `Dockerfile` del repo o genera uno (Node / sitio estático) **fuera** del clon y lo pasa con `-f`. `docker buildx build` (BuildKit) sin shell. Imagen `launchpad/<projectId>:<deployId>`. Etapa (`--target`) y release command (migraciones) opcionales. |
-| **Ejecución**      | Un contenedor por versión en la red bridge del proyecto: sin capacidades, `no-new-privileges`, usuario sin privilegios, límites de CPU/RAM/PIDs, política de reinicio y healthcheck.                                                                                                                               |
-| **Routing**        | Caddy con certificado comodín `*.<dominio>` por DNS-01 (Cloudflare). El worker registra las rutas por la Admin API, que solo escucha en una red de control interna.                                                                                                                                                |
-| **Sin caída**      | Arranca la versión nueva, espera a su healthcheck, cambia la ruta en Caddy y para la vieja tras un tiempo de drenaje. Estrategia «recrear» opcional para apps que no admiten dos instancias.                                                                                                                       |
-| **Webhooks**       | GitHub con firma HMAC SHA-256 verificada (secreto por proyecto cifrado). Construye el HEAD de la rama, nunca el SHA del payload. Los pushes que llegan durante un build se agrupan en uno.                                                                                                                         |
-| **Historial**      | Estados `queued → building → starting → running / failed / stopped`, logs del build guardados y en tiempo real (SSE sobre Redis Streams), rollback con un clic (pausa el deploy automático).                                                                                                                       |
-| **Secretos**       | Variables de entorno por proyecto (runtime y build) cifradas con AES-256-GCM; nunca aparecen en logs (ocultador en todos los logs). Repos privados con token por proyecto, también cifrado.                                                                                                                        |
-| **Monitorización** | Estado, CPU y RAM por contenedor, logs de la app en vivo, servicios del servidor (CPU, RAM y disco reales) y alertas a Discord: deploy fallido, contenedor caído, reinicios repetidos, BD caída, copia fallida.                                                                                                    |
-| **BD gestionadas** | Un PostgreSQL por proyecto con un clic (o PostgreSQL + pgvector), en su propia red interna, con `DATABASE_URL` inyectada, copias diarias con retención, importación de dumps y restauración.                                                                                                                       |
-| **Limpieza**       | Borra cada hora las imágenes que ya no sirven y conserva las N últimas versiones por proyecto como destinos de rollback.                                                                                                                                                                                           |
+- varios usuarios o equipos;
+- ejecutar código que no es tuyo: un build no está aislado del servidor;
+- más de un servidor;
+- apps de varios contenedores (Docker Compose) o que guarden ficheros en disco.
 
-## Arquitectura
+## Qué hace
+
+| Función                   | Detalle                                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **Deploys**               | Con cada push a la rama elegida, o con un botón. Usa tu `Dockerfile`; sin él, detecta Node y webs estáticas            |
+| **Cambio sin caída**      | La versión nueva recibe tráfico solo cuando responde. Hay una estrategia con corte para apps que no admiten dos copias |
+| **Rollback**              | Volver a una versión anterior con un clic, sin construirla otra vez                                                    |
+| **HTTPS**                 | Un certificado comodín que se renueva solo. Publicar una app nueva no pide otro                                        |
+| **Variables y secretos**  | Cifrados con AES-256-GCM. También el token para repositorios privados                                                  |
+| **PostgreSQL**            | Uno por proyecto con un clic, con `pgvector` si lo quieres. Copia diaria, descarga, restauración e importación         |
+| **Migraciones**           | Un comando que se ejecuta antes de cada versión. Si falla, no se despliega                                             |
+| **Logs y monitorización** | Logs del build y de la app en directo. CPU, memoria y estado de cada app y del servidor                                |
+| **Alertas a Discord**     | Deploy fallido, app caída, reinicios repetidos, base de datos caída o copia fallida                                    |
+| **Rutas externas**        | Publicar con el mismo HTTPS un servicio del servidor que no despliega Launchpad                                        |
+
+## Cómo está hecho
 
 ```mermaid
 flowchart LR
-  internet((Internet)) -->|443| caddy[Caddy<br/>HTTPS comodín]
-  github[GitHub] -->|webhook HMAC| caddy
-  caddy -->|launchpad.dominio| web[Panel React] & api[API Fastify]
-  caddy -->|sub.dominio| app[lp-app-*<br/>red del proyecto]
-  api -->|encola| redis[(Redis<br/>BullMQ + Streams)]
-  api --> pg[(PostgreSQL<br/>fuente de verdad)]
-  redis --> worker[Worker<br/>único escritor]
+  user(["Navegador"]) -->|"443"| caddy["Caddy<br/>HTTPS y rutas"]
+  github(["GitHub"]) -->|"webhook firmado"| caddy
+  caddy --> panel["Panel y API"]
+  caddy --> app["Tus apps<br/>una red para cada una"]
+  panel --> pg[("PostgreSQL")]
+  panel -->|"encola"| redis[("Redis")]
+  redis --> worker["Worker"]
   worker --> pg
-  worker -->|docker.sock| docker[Docker Engine]
-  worker -->|Admin API<br/>red de control| caddy
+  worker -->|"construye y arranca"| docker["Docker"]
+  worker -->|"cambia las rutas"| caddy
   docker --> app
-  app -.->|red interna| appdb[(BD gestionada)]
 ```
 
-Decisiones clave (detalle en [docs/architecture.md](docs/architecture.md)):
+- **Lo que está expuesto a Internet no controla Docker.** La API apunta en PostgreSQL lo que hay que hacer y lo
+  encola. Solo el worker, que no publica ningún puerto, tiene acceso a Docker y a las rutas.
+- **Se recupera de una caída a mitad de un deploy.** Al volver compara lo que dice PostgreSQL con lo que hay en
+  Docker y en Caddy. Un test lo mata con `kill -9` en cuatro momentos distintos
+  ([crash.test.ts](apps/worker/test/crash.test.ts)).
+- **«Sin caída» se prueba con tráfico.** Un test hace peticiones sin parar durante el cambio de versión y exige que
+  no falle ninguna ([runtime.test.ts](apps/worker/test/runtime.test.ts)).
+- **Las apps van sin privilegios.** Sin root, sin capacidades y cada una en su red. Los tests lo comprueban
+  ejecutando comandos dentro de una app desplegada ([isolation.test.ts](apps/worker/test/isolation.test.ts)).
+- **Los tests de integración usan los servicios de verdad:** PostgreSQL, Redis, Docker y Caddy, en x64 y en ARM64.
+  El CI también instala la plataforma entera desde cero y la usa ([instalacion.mjs](e2e/instalacion.mjs)).
 
-- **La API nunca toca Docker ni Caddy.** Solo escribe en Postgres y encola. El **worker** es el único proceso con el
-  socket de Docker y la Admin API de Caddy, con **una sola cola de concurrencia 1**: nunca hay dos operaciones a la
-  vez sobre los contenedores o las rutas.
-- **Postgres es la fuente de verdad.** El worker reconcilia periódicamente Docker y Caddy con la BD (Caddy guarda las
-  rutas en memoria y puede reiniciarse) y se recupera de caídas a mitad de un cambio de versión (probado con
-  `kill -9`).
-- **Redes separadas.** Cada app vive en su propia red bridge. Ninguna ve el Postgres ni el Redis de Launchpad, ni la
-  Admin API de Caddy, ni a otras apps; unas reglas de iptables cierran el acceso al propio servidor.
-- **BuildKit por CLI y dockerode para lo demás.** El builder clásico de `dockerode.buildImage()` está obsoleto y no
-  admite la sintaxis de BuildKit.
+TypeScript estricto en todo: Fastify, BullMQ y Drizzle en el servidor; React, Vite, Tailwind y shadcn/ui en el
+panel. El porqué de cada decisión, y lo que cuesta, está en [docs/architecture.md](docs/architecture.md).
 
-## Stack
+## Por qué no Coolify, Dokploy o CapRover
 
-- **Monorepo pnpm:** `apps/api` (Node 24 + TypeScript estricto + Fastify), `apps/worker` (BullMQ), `apps/web`
-  (React 19 + Vite + Tailwind + shadcn/ui + TanStack Query), `packages/shared` (tipos y esquemas Zod compartidos) y
-  `packages/db` (schema Drizzle, migraciones SQL versionadas y migrador).
-- **PostgreSQL 17** + Drizzle ORM · **Redis 7** (BullMQ y Redis Streams) · **Docker Engine** (BuildKit) · **Caddy 2**
-  con el módulo DNS de Cloudflare.
-- **Tests:** Vitest. Los de integración usan Postgres, Redis, Docker y Caddy **reales** (no mocks). Las reglas
-  críticas se validan además con pruebas de mutación.
-- **CI:** GitHub Actions con matriz **x64 + ARM64**: lint, typecheck, tests, build e imágenes de producción.
+**Para casi todo el mundo son mejor opción.** Los tres admiten más de un servidor y varios tipos de base de datos,
+y tienen una comunidad detrás. Coolify y Dokploy tienen además equipos, segundo factor, Docker Compose y copias en
+almacenamiento externo. Launchpad no tiene nada de eso.
 
-## Seguridad
+Launchpad es más pequeño y parte de otras decisiones (comparado en diciembre de 2026):
 
-Resumen; el detalle, con las pruebas de cada medida y sus límites, está en [docs/security.md](docs/security.md).
+- **El panel no controla Docker.** En [Dokploy](https://dokploy.com/install.sh) y
+  [CapRover](https://caprover.com/docs/installation/manual) monta su socket, y en
+  [Coolify](https://coolify.io/docs/core/security-model) guarda las claves SSH de los servidores.
+- **Cada app tiene su propia red desde el principio.** En los tres comparten una por defecto
+  ([Coolify](https://coolify.io/docs/core/networking-in-coolify), salvo con Compose;
+  [Dokploy](https://dokploy.com/blog/v0-30-0-networks-management-dns-and-vault-providers-concurrent-builds-and-env-encryption),
+  que permite cambiarla; y [CapRover](https://caprover.com/docs/applications)).
+- **El cambio sin caída no hay que configurarlo**, y siempre que se puede comprueba que la app responde. En
+  [Dokploy](https://docs.dokploy.com/docs/core/applications/zero-downtime) hay que prepararlo, y
+  [Coolify](https://coolify.io/docs/applications/deployments/rolling-updates) da por bueno un contenedor sin
+  healthcheck en cuanto arranca. [CapRover](https://caprover.com/docs/scaling) también cambia sin corte por
+  defecto, salvo en apps con datos.
 
-- Administrador único: argon2id, sesión en cookie `__Host-` `HttpOnly; Secure; SameSite=Strict` (en la BD solo el
-  hash del token), CSRF por `Origin`/`Sec-Fetch-Site`, helmet y rate limiting en login y webhooks.
-- Validación con Zod en todos los endpoints y CHECKs equivalentes en Postgres. Nombres, subdominios, ramas y rutas
-  validados contra inyección y path traversal.
-- `git` y `docker` se lanzan con `spawn` sin shell y con un entorno mínimo: nunca reciben la `MASTER_KEY` ni la URL
-  de la BD.
-- Secretos solo por variables de entorno; los de los proyectos, cifrados en la BD con AES-256-GCM (con rotación de
-  la clave maestra).
-- PostgreSQL, Redis, el socket de Docker y la Admin API de Caddy nunca se exponen públicamente.
+## Probarlo en local
 
-## Instalación
+En una máquina Linux con Docker 28 o posterior y el puerto 80 libre, sin dominio y sin HTTPS. La primera vez
+construye las imágenes, y eso tarda unos minutos. Con Docker Desktop (Windows o macOS) no está probado.
 
-- **En tu servidor:** [docs/install.md](docs/install.md). Requisitos (Linux x86_64 o arm64, Docker Engine 28+ con
-  Compose y Buildx, un dominio en Cloudflare), `.env` y secretos, DNS, firewall, HTTPS (staging y luego producción),
-  administrador, primer despliegue, webhook, Discord, copias, actualización y recuperación. Incluye una prueba local
-  sin dominio, en HTTP.
-- **Desarrollo:**
+```bash
+sudo mkdir -p /opt/launchpad /var/lib/launchpad/diskprobe && sudo chown "$USER" /opt/launchpad
+git clone --branch v1.0.0 https://github.com/xavki/launchpad-selfhosted.git /opt/launchpad
+cd /opt/launchpad
+install -m 600 /dev/null .env
+cat > .env <<EOF
+LP_BASE_DOMAIN=localhost
+LP_TLS_MODE=local
+LP_HTTPS_PORT=80
+LP_HTTPS_BIND=127.0.0.1
+WEB_ORIGIN=http://launchpad.localhost
+PUBLIC_BASE_URL=http://localhost
+PANEL_URL=http://launchpad.localhost
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+MASTER_KEY=$(openssl rand -base64 32)
+EOF
 
-  ```bash
-  pnpm install
-  cp .env.example .env                        # valores de desarrollo (todos documentados)
-  pnpm db:up                                  # Postgres + Redis en 127.0.0.1
-  pnpm db:migrate
-  pnpm --filter @launchpad/api admin:create   # crea el administrador
-  pnpm dev                                    # API en :4000 y panel en http://localhost:5173
-  ```
+alias lp='docker compose -f docker-compose.prod.yml'
+lp build
+lp up -d --wait postgres redis
+lp run --rm api node db/dist/migrate.mjs
+lp run --rm api node dist/scripts/create-admin.mjs    # pregunta usuario y contraseña
+lp up -d --wait
+```
 
-  Comprobaciones (las mismas que el CI): `pnpm lint && pnpm typecheck && pnpm test && pnpm build`. Los tests de
-  integración necesitan Docker.
+En esa misma máquina, abre `http://launchpad.localhost` con Chrome, Edge o Firefox, crea un proyecto con un
+repositorio público y pulsa «Desplegar». Los webhooks no funcionan así, porque GitHub no llega a tu equipo. Cómo
+quitarlo todo está en [docs/install.md](docs/install.md).
 
-## Qué se ha probado y qué no
+## Instalarlo en un servidor
 
-**Probado:**
+Necesitas:
 
-- **En producción**, en la VM ARM64 (Ubuntu) del autor: certificado comodín de Let's Encrypt (primero staging,
-  después producción), despliegues de varias apps, deploy automático por un push real a GitHub (entrega `202`, deploy
-  en marcha en 11 s sin corte), alertas recibidas en Discord, reinicio completo de la VM (Launchpad, las apps y las
-  reglas de iptables volvieron solas) y actualización con migraciones.
-- **En el CI**, en x64 y ARM64: la suite completa con Postgres, Redis, Docker y Caddy reales (incluidas BD
-  gestionadas, rollback, recuperación tras `kill -9` y aislamiento de redes) y las imágenes de producción.
-- **Desde cero**, siguiendo [la guía](docs/install.md) en un Docker limpio y aislado, en modo local (HTTP): build,
-  migraciones, firewall, administrador, login, primer despliegue, routing, logs en directo, comprobación de
-  aislamiento (21/21), copia y recuperación, y reinicio.
+- Linux en x64 o ARM64, con Docker 28 o posterior y Docker Compose 2.33.1 o posterior;
+- un dominio gestionado en Cloudflare;
+- el puerto 443 libre y accesible desde Internet.
 
-**Sin verificar todavía:** la guía completa en un servidor distinto del del autor con HTTPS público (DNS de
-Cloudflare, staging y producción), el webhook y Discord siguiendo la guía en ese servidor, el servicio systemd del
-script de firewall genérico (`infra/host/launchpad-iptables.sh`; la VM del autor usa una versión anterior) y el modo
-interactivo de creación del administrador. No hay tests e2e del panel.
+En resumen: apuntas `*.tu-dominio` al servidor, rellenas un `.env` con 6 valores, construyes, creas el
+administrador, arrancas y pones las reglas del cortafuegos. La guía paso a paso es
+[docs/install.md](docs/install.md).
+
+El CI prueba la instalación completa sin HTTPS. Con HTTPS y un dominio público lo usa su autor en su servidor; **en
+otro servidor no se ha probado**.
+
+## Seguridad, en breve
+
+- Solo Caddy publica un puerto. PostgreSQL, Redis, Docker y la configuración de Caddy no son accesibles desde
+  fuera.
+- Los webhooks llevan firma obligatoria. La contraseña se guarda con argon2id, y la sesión va en una cookie que
+  JavaScript no puede leer.
+- Una app no llega a las demás ni a los datos de Launchpad. Tampoco a los servicios del servidor, **si pones las
+  reglas del cortafuegos** de la guía.
+- Los secretos se ocultan en los logs, con excepciones: los de menos de 6 caracteres y los que la app transforme.
+- **Un build sí puede llegar a servicios del servidor.** Construye solo código en el que confíes.
+- Quien controle el worker controla el servidor, porque tiene el socket de Docker.
+
+Launchpad no ha pasado una revisión de seguridad externa. El modelo de amenaza, cada medida y lo que no protege
+están en [docs/security.md](docs/security.md). Para avisar de una vulnerabilidad: [SECURITY.md](SECURITY.md).
 
 ## Limitaciones conocidas
 
-Varias son decisiones conscientes para un proyecto de uso personal.
-
-- **Un solo worker y una sola API.** El cerrojo de la reconciliación y el rate limit viven en memoria. Con más
-  instancias harían falta un cerrojo distribuido y el rate limit en Redis.
-- **Sin caída, pero no absoluto.** Recargar Caddy cierra los WebSockets abiertos y parar la versión vieja corta sus
-  conexiones largas (SSE, descargas) tras el drenaje.
-- **Aislamiento de Docker, no de VM.** Sin `userns-remap` ni gVisor: un escape del contenedor sería grave, y el worker
-  tiene el socket de Docker. Por eso solo se despliegan repos del administrador. El contenido de las imágenes no se
-  escanea.
-- **HTTPS solo con Cloudflare** como DNS (DNS-01 para el comodín). Una instalación por servidor, con nombres y rangos
-  de red fijos.
-- **El rollback no deshace migraciones.** El panel avisa si después de la versión de destino se ejecutó algún release
-  command.
-- **No se puede cancelar un deploy en curso.** Solo esperar a que termine o al timeout del build.
-- **Copias de las BD en el mismo disco.** Hay que sacarlas del servidor a mano.
-- **Repos privados solo de GitHub por HTTPS** con un token por proyecto. Python no tiene plantilla propia (se
-  despliega con su Dockerfile).
-- **Sin tests e2e del panel** (Playwright): los flujos del navegador se han probado a mano.
+- **Un servidor, un administrador y sin segundo factor.** Si quieres más protección, deja el panel detrás de una
+  VPN.
+- **Solo GitHub, Cloudflare, PostgreSQL y Discord.**
+- **Un contenedor por app y sin volúmenes.** Lo que la app guarde en disco se pierde en cada deploy.
+- **Las imágenes que corren como root se rechazan.** Tu `Dockerfile` necesita un `USER`.
+- **Python y otros lenguajes necesitan `Dockerfile`.** Solo hay plantilla para Node y webs estáticas.
+- **Un deploy a la vez en todo el servidor**, y uno en marcha no se puede cancelar.
+- **Los WebSockets y las conexiones largas se cortan** cuando cambia de versión cualquier app.
+- **El rollback no deshace migraciones** ni cambia los datos.
+- **Las copias de las bases de datos se quedan en el mismo disco y sin cifrar.** Sacarlas del servidor es cosa
+  tuya: [docs/backups.md](docs/backups.md) explica cómo.
+- **Si el token de Cloudflare caduca, el certificado no se renueva y nada avisa.** El panel y las apps dejarían de
+  funcionar al vencer.
 
 ## Documentación
 
-- [docs/install.md](docs/install.md): instalación en tu servidor, con lo verificado y lo pendiente.
-- [docs/architecture.md](docs/architecture.md): piezas, estados de un deploy, cambio sin caída, recuperación,
-  webhooks, rollback, redes, BD gestionadas y limpieza.
-- [docs/security.md](docs/security.md): modelo de amenaza y cada medida con su prueba (y sus límites).
-- [docs/deploy.md](docs/deploy.md): pruebas manuales por funcionalidad y configuración de cada una.
-
-El proyecto se desarrolló por fases en un repositorio privado; este repositorio publica su estado final en un
-commit inicial.
+| Documento                                          | Para qué                                                   |
+| -------------------------------------------------- | ---------------------------------------------------------- |
+| [docs/install.md](docs/install.md)                 | Instalar en un servidor, probar en local y desinstalar     |
+| [docs/configuration.md](docs/configuration.md)     | Todas las variables de configuración                       |
+| [docs/usage.md](docs/usage.md)                     | Uso diario: proyectos, deploys, webhooks, bases de datos   |
+| [docs/update.md](docs/update.md)                   | Actualizar y volver a la versión anterior                  |
+| [docs/backups.md](docs/backups.md)                 | Qué se copia, cómo sacarlo del servidor y cómo recuperarlo |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Problemas frecuentes y su solución                         |
+| [docs/architecture.md](docs/architecture.md)       | Cómo funciona por dentro y por qué                         |
+| [docs/security.md](docs/security.md)               | Modelo de amenaza, medidas y límites                       |
+| [docs/development.md](docs/development.md)         | Entorno de desarrollo y tests                              |
+| [CHANGELOG.md](CHANGELOG.md)                       | Cambios de cada versión                                    |
+| [CONTRIBUTING.md](CONTRIBUTING.md)                 | Qué contribuciones encajan                                 |
 
 ## Licencia
 
-[MIT](LICENSE) © 2026 Xavi Martinez, para el código de este repositorio. Incluye componentes de shadcn/ui (MIT) y un
-icono de Lucide (ISC). Las dependencias npm y las imágenes de contenedor que se descargan al instalar tienen su propia
-licencia: ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Incluye componentes de terceros con sus propias licencias:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

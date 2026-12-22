@@ -1,10 +1,9 @@
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle,
   ArrowLeft,
   CircleStop,
   DatabaseZap,
-  SlidersHorizontal,
   ExternalLink,
   FolderGit2,
   GitBranch,
@@ -12,56 +11,70 @@ import {
   Globe,
   History,
   Loader2,
+  Pencil,
   Play,
   Rocket,
+  SlidersHorizontal,
   Undo2,
 } from 'lucide-react';
-import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { isActiveStatus, releasesAfter, type Deployment } from '@launchpad/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DeploymentStatusBadge, RuntimeBadge } from '@/components/deployment-status-badge';
 import { DatabaseBackups } from '@/components/database-backups';
 import { DatabaseSection } from '@/components/database-section';
 import { EnvVarsSection } from '@/components/env-vars-section';
+import { ErrorText, QueryError } from '@/components/error-text';
+import { LoadError } from '@/components/load-error';
 import { MonitoringSection } from '@/components/monitoring-section';
+import { PageHeading } from '@/components/page-heading';
+import { ProjectFormDialog } from '@/components/project-form-dialog';
 import { RepoTokenSection } from '@/components/repo-token-section';
 import { WebhookSection } from '@/components/webhook-section';
-import { api, errorMessage } from '@/lib/api';
-import { formatDate, formatDuration, releaseSummary, STRATEGY_LABELS } from '@/lib/format';
+import { api } from '@/lib/api';
+import {
+  formatDate,
+  formatDuration,
+  formatNumber,
+  releaseSummary,
+  STRATEGY_LABELS,
+} from '@/lib/format';
+import { PROJECT_TYPE_LABELS } from '@/lib/labels';
 
 export function ProjectPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  // Parar/arrancar es asíncrono (lo hace el worker): durante unos segundos se refresca el estado.
+  // Parar/arrancar es asíncrono (lo hace el worker): durante un minuto se refresca el estado a menudo.
   const [pendingUntil, setPendingUntil] = useState(0);
-  const polling = (busy: boolean) => (busy || Date.now() < pendingUntil ? 2000 : false);
 
-  const project = useQuery({
-    queryKey: ['project', id],
-    queryFn: () => api.getProject(id),
-    refetchInterval: () => polling(false),
-  });
   const deployments = useQuery({
     queryKey: ['deployments', id],
     queryFn: () => api.listDeployments(id),
-    // Mientras haya un deploy activo, refrescamos el historial para ver cómo cambia de estado.
+    // Con un deploy en curso, para ver cómo cambia de estado; si no, por si llega un push.
     refetchInterval: (query) =>
-      polling(query.state.data?.some((d) => isActiveStatus(d.status)) ?? false),
+      findActive(query.state.data) || Date.now() < pendingUntil ? 2000 : 15_000,
   });
+  const active = findActive(deployments.data);
+  const deploying = active !== undefined;
+  const project = useQuery({
+    queryKey: ['project', id],
+    queryFn: () => api.getProject(id),
+    refetchInterval: () => (deploying || Date.now() < pendingUntil ? 2000 : 15_000),
+  });
+  // Cuando deja de haber un deploy en curso, el proyecto cambia de estado (en marcha, con URL…): se pide ya,
+  // sin esperar al siguiente sondeo.
+  useEffect(() => {
+    if (!deploying) return;
+    return () => void queryClient.invalidateQueries({ queryKey: ['project', id] });
+  }, [queryClient, id, deploying]);
+
+  const [editing, setEditing] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
 
   const deploy = useMutation({
     mutationFn: () => api.createDeployment(id),
@@ -81,7 +94,7 @@ export function ProjectPage() {
       void navigate(`/deployments/${created.id}`);
     },
   });
-  // Fase 9: aplicar límites o estrategia cambiados (misma imagen, sin build ni release).
+  // Aplicar límites o estrategia cambiados (misma imagen, sin build ni release).
   const applyConfig = useMutation({
     mutationFn: () => api.applyEnv(id),
     onSuccess: (created) => {
@@ -95,13 +108,20 @@ export function ProjectPage() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['project', id] }),
   });
 
-  const runtimeAction = useMutation({
-    mutationFn: (action: 'stop' | 'start') =>
-      action === 'stop' ? api.stopProject(id) : api.startProject(id),
+  function afterRuntimeAction() {
+    setPendingUntil(Date.now() + 60_000);
+    void queryClient.invalidateQueries({ queryKey: ['project', id] });
+    void queryClient.invalidateQueries({ queryKey: ['deployments', id] });
+  }
+  const start = useMutation({
+    mutationFn: () => api.startProject(id),
+    onSuccess: afterRuntimeAction,
+  });
+  const stop = useMutation({
+    mutationFn: () => api.stopProject(id),
     onSuccess: () => {
-      setPendingUntil(Date.now() + 60_000);
-      void queryClient.invalidateQueries({ queryKey: ['project', id] });
-      void queryClient.invalidateQueries({ queryKey: ['deployments', id] });
+      setConfirmStop(false);
+      afterRuntimeAction();
     },
   });
 
@@ -113,22 +133,16 @@ export function ProjectPage() {
     );
   }
 
-  if (project.isError) {
+  if (project.isLoadingError) {
     return (
-      <Card className="border-destructive/50">
-        <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <AlertCircle className="text-destructive size-8" />
-          <p>{errorMessage(project.error)}</p>
-          <Button variant="outline" asChild>
-            <Link to="/">Volver a proyectos</Link>
-          </Button>
-        </CardContent>
-      </Card>
+      <LoadError error={project.error} onRetry={() => void project.refetch()} backToProjects />
     );
   }
 
   const p = project.data;
-  const active = deployments.data?.find((d) => isActiveStatus(d.status));
+  const startError = p.runtime === 'stopped' && !active ? lastStartError(deployments.data) : null;
+  const releases =
+    rollbackTarget && deployments.data ? releasesAfter(deployments.data, rollbackTarget) : 0;
 
   return (
     <div className="space-y-6">
@@ -141,19 +155,20 @@ export function ProjectPage() {
 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-2">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-2xl font-semibold">{p.name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <PageHeading title={p.name} />
             <RuntimeBadge runtime={p.runtime} />
-            <Badge variant="secondary">{p.type}</Badge>
+            <Badge variant="secondary">{PROJECT_TYPE_LABELS[p.type]}</Badge>
           </div>
           {p.runtime !== 'none' && (
             <a
               href={p.url}
               target="_blank"
               rel="noreferrer"
-              className="text-primary inline-flex items-center gap-1 text-sm hover:underline"
+              className="text-primary inline-flex max-w-full items-center gap-1 text-sm hover:underline"
             >
-              {p.url.replace(/^https?:\/\//, '')} <ExternalLink className="size-3.5" />
+              <span className="break-all">{p.url.replace(/^https?:\/\//, '')}</span>
+              <ExternalLink className="size-3.5 shrink-0" />
             </a>
           )}
           <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -166,30 +181,30 @@ export function ProjectPage() {
               <FolderGit2 className="size-3.5 shrink-0" />
               <span className="truncate">{p.repoUrl.replace('https://github.com/', '')}</span>
             </a>
-            <span className="flex items-center gap-1">
-              <GitBranch className="size-3.5" /> {p.branch}
+            <span className="flex min-w-0 items-center gap-1">
+              <GitBranch className="size-3.5 shrink-0" />
+              <span className="truncate">{p.branch}</span>
             </span>
-            <span className="flex items-center gap-1">
-              <Globe className="size-3.5" /> {p.subdomain}
+            <span className="flex min-w-0 items-center gap-1">
+              <Globe className="size-3.5 shrink-0" />
+              <span className="truncate">{p.subdomain}</span>
             </span>
-            <span title="Puerto interno. Un cambio se aplica en el siguiente deploy.">
-              :{p.port}
-            </span>
+            <span>Puerto interno {p.port}</span>
             {(p.cpus !== null || p.memoryMb !== null || p.deployStrategy !== 'zero-downtime') && (
-              <span className="flex items-center gap-1" title="Límites y estrategia del proyecto">
-                <SlidersHorizontal className="size-3.5" />
-                {p.cpus !== null && `CPU ${p.cpus}`}
-                {p.cpus !== null && p.memoryMb !== null && ' · '}
-                {p.memoryMb !== null && `RAM ${p.memoryMb} MB`}
-                {p.deployStrategy !== 'zero-downtime' && ` · ${STRATEGY_LABELS[p.deployStrategy]}`}
+              <span className="flex items-center gap-1">
+                <SlidersHorizontal className="size-3.5 shrink-0" />
+                {[
+                  p.cpus !== null && `CPU ${formatNumber(p.cpus)}`,
+                  p.memoryMb !== null && `RAM ${p.memoryMb} MB`,
+                  p.deployStrategy !== 'zero-downtime' && STRATEGY_LABELS[p.deployStrategy],
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             )}
             {(p.releaseTarget !== null || p.releaseCommand !== null) && (
-              <span
-                className="flex items-center gap-1"
-                title="Release command antes de cambiar el tráfico"
-              >
-                <DatabaseZap className="size-3.5" /> release
+              <span className="flex items-center gap-1">
+                <DatabaseZap className="size-3.5 shrink-0" /> Release antes de cambiar el tráfico
                 {p.releaseTarget && <code>{p.releaseTarget}</code>}
               </span>
             )}
@@ -197,22 +212,17 @@ export function ProjectPage() {
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-1 sm:items-end">
           <div className="flex flex-wrap gap-2 sm:justify-end">
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              <Pencil /> Editar
+            </Button>
             {p.runtime === 'running' && !active && (
-              <Button
-                variant="outline"
-                onClick={() => runtimeAction.mutate('stop')}
-                disabled={runtimeAction.isPending}
-              >
+              <Button variant="outline" onClick={() => setConfirmStop(true)}>
                 <CircleStop /> Parar
               </Button>
             )}
             {p.runtime === 'stopped' && !active && (
-              <Button
-                variant="outline"
-                onClick={() => runtimeAction.mutate('start')}
-                disabled={runtimeAction.isPending}
-              >
-                <Play /> Arrancar
+              <Button variant="outline" onClick={() => start.mutate()} disabled={start.isPending}>
+                {start.isPending ? <Loader2 className="animate-spin" /> : <Play />} Arrancar
               </Button>
             )}
             {active ? (
@@ -227,13 +237,18 @@ export function ProjectPage() {
               </Button>
             )}
           </div>
-          {(deploy.isError || runtimeAction.isError) && (
-            <p className="text-destructive text-sm" role="alert">
-              {errorMessage(deploy.error ?? runtimeAction.error)}
-            </p>
-          )}
+          <ErrorText error={deploy.error ?? start.error} />
         </div>
       </div>
+
+      {startError && (
+        <p
+          role="alert"
+          className="border-destructive/40 bg-destructive/10 dark:text-destructive rounded-md border px-3 py-2 text-sm break-words text-red-700"
+        >
+          No se pudo arrancar: {startError}
+        </p>
+      )}
 
       {!p.autoDeploy && (
         <Card className="border-amber-500/50">
@@ -250,6 +265,7 @@ export function ProjectPage() {
             >
               Reanudar deploys automáticos
             </Button>
+            <ErrorText error={resumeAuto.error} className="w-full" />
           </CardContent>
         </Card>
       )}
@@ -269,26 +285,12 @@ export function ProjectPage() {
             >
               {applyConfig.isPending && <Loader2 className="animate-spin" />} Aplicar
             </Button>
+            <ErrorText error={applyConfig.error} className="w-full" />
           </CardContent>
-          {applyConfig.isError && (
-            <p className="text-destructive px-6 pb-3 text-sm" role="alert">
-              {errorMessage(applyConfig.error)}
-            </p>
-          )}
         </Card>
       )}
 
       <MonitoringSection project={p} />
-
-      <RepoTokenSection project={p} />
-
-      <EnvVarsSection project={p} onRedeploy={() => deploy.mutate()} />
-
-      <DatabaseSection project={p}>
-        {(db) => <DatabaseBackups project={p} db={db} />}
-      </DatabaseSection>
-
-      <WebhookSection project={p} />
 
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-medium">
@@ -300,11 +302,7 @@ export function ProjectPage() {
             <Loader2 className="size-4 animate-spin" /> Cargando historial…
           </div>
         )}
-        {deployments.isError && (
-          <p className="text-destructive text-sm">
-            No se pudo cargar el historial: {errorMessage(deployments.error)}
-          </p>
-        )}
+        <QueryError query={deployments}>No se pudo cargar el historial: </QueryError>
         {deployments.data?.length === 0 && (
           <Card className="border-dashed">
             <CardContent className="text-muted-foreground py-10 text-center text-sm">
@@ -331,73 +329,93 @@ export function ProjectPage() {
             ))}
           </ul>
         )}
-        {rollback.isError && (
-          <p className="text-destructive text-sm" role="alert">
-            {errorMessage(rollback.error)}
-          </p>
-        )}
       </section>
 
-      <AlertDialog
-        open={rollbackTarget !== null}
-        onOpenChange={(open) => !open && setRollbackTarget(null)}
+      <RepoTokenSection project={p} />
+
+      <EnvVarsSection project={p} deploying={deploying} />
+
+      <DatabaseSection project={p}>
+        {(db) => <DatabaseBackups project={p} db={db} />}
+      </DatabaseSection>
+
+      <WebhookSection project={p} />
+
+      <ProjectFormDialog open={editing} onOpenChange={setEditing} project={p} />
+
+      <ConfirmDialog
+        open={confirmStop}
+        onClose={() => setConfirmStop(false)}
+        title={`¿Parar ${p.name}?`}
+        confirmLabel="Parar"
+        destructive
+        action={stop}
+        onConfirm={() => stop.mutate()}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Volver a esta versión?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Se volverá a ejecutar la imagen de{' '}
-              <code>
-                {rollbackTarget?.commitSha?.slice(0, 7) ?? rollbackTarget?.id.slice(0, 8)}
-              </code>{' '}
-              {p.deployStrategy === 'recreate'
-                ? 'parando antes la versión actual (estrategia «recrear»: corte breve).'
-                : 'sin cortar la versión actual hasta que la anterior esté lista.'}{' '}
-              Los deploys automáticos se pausarán.
-              {p.hasDatabase && (
-                <>
-                  {' '}
-                  <strong>La base de datos NO vuelve atrás:</strong> el código anterior funcionará
-                  con los datos y el esquema actuales.
-                </>
-              )}
-              {rollbackTarget &&
-                deployments.data &&
-                releasesAfter(deployments.data, rollbackTarget) > 0 && (
-                  <>
-                    {' '}
-                    <strong className="text-destructive">
-                      Después de esta versión se ejecutaron{' '}
-                      {releasesAfter(deployments.data, rollbackTarget)} release(s) (por ejemplo,
-                      migraciones):
-                    </strong>{' '}
-                    el rollback no las deshace y el código anterior puede no entender el esquema
-                    nuevo.
-                  </>
-                )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <Button
-              onClick={() => rollbackTarget && rollback.mutate(rollbackTarget.id)}
-              disabled={rollback.isPending}
-            >
-              {rollback.isPending ? <Loader2 className="animate-spin" /> : <Undo2 />} Volver a esta
-              versión
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        <strong className="break-all">{p.url}</strong> responderá con un error 503 hasta que lo
+        arranques o lo despliegues de nuevo. Mientras esté parado, los push tampoco lo despliegan.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={rollbackTarget !== null}
+        onClose={() => setRollbackTarget(null)}
+        title="¿Volver a esta versión?"
+        confirmLabel="Volver a esta versión"
+        action={rollback}
+        onConfirm={() => rollbackTarget && rollback.mutate(rollbackTarget.id)}
+      >
+        <p>
+          Se volverá a ejecutar la imagen de{' '}
+          <code>{rollbackTarget && versionName(rollbackTarget)}</code>{' '}
+          {p.deployStrategy === 'recreate'
+            ? 'parando antes la versión actual (estrategia «recrear»: corte breve).'
+            : 'sin cortar la versión actual hasta que la anterior esté lista.'}{' '}
+          Los deploys automáticos se pausarán.
+        </p>
+        {p.hasDatabase && (
+          <p>
+            <strong>La base de datos NO vuelve atrás:</strong> el código anterior funcionará con los
+            datos y el esquema actuales.
+          </p>
+        )}
+        {releases > 0 && (
+          <p>
+            <strong className="text-destructive">
+              Después de esta versión se ejecutaron {releases} release(s) (por ejemplo,
+              migraciones):
+            </strong>{' '}
+            el rollback no las deshace y el código anterior puede no entender el esquema nuevo.
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   );
+}
+
+function findActive(deployments: Deployment[] | undefined): Deployment | undefined {
+  return deployments?.find((d) => isActiveStatus(d.status));
+}
+
+// «Arrancar» lo hace el worker: si no puede, deja el motivo en el deploy que ha intentado arrancar, que es el
+// último que se paró de los que aún tienen imagen. Un arranque correcto borra ese motivo.
+function lastStartError(deployments: Deployment[] = []): string | null {
+  const [candidate] = deployments
+    .filter((d) => d.status === 'stopped' && d.imageTag !== null && d.imageRemovedAt === null)
+    .sort((a, b) => (b.stoppedAt ?? '').localeCompare(a.stoppedAt ?? ''));
+  return candidate?.error ?? null;
+}
+
+// Cómo se nombra una versión: por su commit o, si no se llegó a clonar, por el id del deploy.
+function versionName(d: Deployment): string {
+  return (d.commitSha ?? d.id).slice(0, 7);
 }
 
 const TRIGGER_LABELS: Record<Deployment['trigger'], string> = {
   manual: 'manual',
   webhook: 'push',
   rollback: 'rollback',
-  env: 'variables',
+  // Variables, límites, estrategia o contraseña de la BD, aplicados a la misma imagen.
+  env: 'configuración',
 };
 
 function DeploymentRow({
@@ -411,31 +429,32 @@ function DeploymentRow({
 }) {
   const duration = formatDuration(d.startedAt, d.finishedAt);
   return (
-    <li className="hover:bg-muted/50 flex items-center gap-2 pr-3">
+    <li className="hover:bg-muted/50 flex flex-wrap items-center gap-x-2">
       <Link
         to={`/deployments/${d.id}`}
-        className="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        className="flex min-w-0 flex-1 basis-64 flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
       >
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
           <DeploymentStatusBadge status={d.status} />
           <Badge variant="outline">{TRIGGER_LABELS[d.trigger]}</Badge>
           {d.releaseStatus && (
             <Badge
               variant={d.releaseStatus === 'succeeded' ? 'secondary' : 'destructive'}
-              title={`Release: ${releaseSummary(d)}`}
+              title={releaseSummary(d)}
             >
-              release {d.releaseStatus === 'succeeded' ? '✓' : '✗'}
+              release <span aria-hidden>{d.releaseStatus === 'succeeded' ? '✓' : '✗'}</span>
+              <span className="sr-only">{releaseSummary(d)}</span>
             </Badge>
           )}
-          <span className="text-muted-foreground flex min-w-0 items-center gap-1 text-sm">
+          <span className="text-muted-foreground flex max-w-full min-w-0 items-center gap-1 text-sm">
             <GitCommitHorizontal className="size-3.5 shrink-0" />
             {d.commitSha ? (
               <>
-                <code className="text-foreground">{d.commitSha.slice(0, 7)}</code>
+                <code className="text-foreground">{versionName(d)}</code>
                 <span className="truncate">{d.commitMessage}</span>
               </>
             ) : (
-              <span>{d.branch}</span>
+              <span className="truncate">{d.branch}</span>
             )}
           </span>
         </div>
@@ -445,7 +464,13 @@ function DeploymentRow({
         </span>
       </Link>
       {canRollback && (
-        <Button variant="outline" size="sm" onClick={onRollback} title="Volver a esta versión">
+        <Button
+          variant="outline"
+          size="sm"
+          className="mr-3 mb-2 ml-auto sm:mb-0"
+          onClick={onRollback}
+          aria-label={`Volver a ${versionName(d)}`}
+        >
           <Undo2 /> Volver
         </Button>
       )}

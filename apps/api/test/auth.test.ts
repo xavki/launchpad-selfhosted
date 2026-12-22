@@ -170,7 +170,7 @@ describe('POST /api/auth/logout', () => {
 });
 
 describe('protección CSRF', () => {
-  const project = { name: 'csrf', repoUrl: 'https://github.com/xavki/csrf', subdomain: 'csrf' };
+  const project = { name: 'csrf', repoUrl: 'https://github.com/usuario/csrf', subdomain: 'csrf' };
   const createProject = (headers: Record<string, string>) =>
     ctx.app.inject({ method: 'POST', url: '/api/projects', headers, payload: project });
 
@@ -274,7 +274,10 @@ describe('rate limiting del login', () => {
       for (let i = 0; i < 5; i++) expect((await attempt()).statusCode).toBe(401);
       const blocked = await attempt();
       expect(blocked.statusCode).toBe(429);
-      expect(blocked.json()).toMatchObject({ error: 'RATE_LIMITED' });
+      expect(blocked.json()).toMatchObject({
+        error: 'RATE_LIMITED',
+        message: expect.stringMatching(/^Demasiados intentos\. Reintenta en \d+ segundos?\.$/),
+      });
     } finally {
       await limited.close();
     }

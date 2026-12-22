@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertTriangle, Bell, BellOff, ScrollText } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, BellOff, Loader2, ScrollText } from 'lucide-react';
+import { Link } from 'react-router';
 import {
   describeExit,
   type AlertKind,
-  type ContainerHealth,
   type MetricsResponse,
   type Project,
 } from '@launchpad/shared';
+import { ErrorText, QueryError } from '@/components/error-text';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, errorMessage } from '@/lib/api';
-import { formatDate } from '@/lib/format';
-import { formatBytes, LiveLogViewer, Sparkline, Tile } from './live-logs';
+import { api } from '@/lib/api';
+import { formatBytes, formatDate, formatElapsed, formatPercent } from '@/lib/format';
+import { HEALTH_LABELS } from '@/lib/labels';
+import { useNow } from '@/lib/use-now';
+import { LiveLogViewer, Sparkline, Tile } from './live-logs';
 
-// Monitorización del proyecto (Fase 6): estado, CPU/RAM de la última hora, última caída (dice
+// Monitorización del proyecto: estado, CPU/RAM de la última hora, última caída (dice
 // claramente si fue por falta de memoria), logs de la app en directo e historial de alertas.
 // Todo sale de la API, que lo lee de Redis: el panel nunca habla con Docker.
 
@@ -28,12 +31,8 @@ export const ALERT_LABELS: Record<AlertKind, string> = {
   backup_failed: 'Copia de seguridad fallida',
 };
 
-const HEALTH_LABELS: Record<ContainerHealth, string> = {
-  healthy: 'Sano',
-  unhealthy: 'No sano',
-  starting: 'Arrancando',
-  none: 'Sin healthcheck',
-};
+// El worker toma una muestra cada pocos segundos: si la última es más vieja que esto, algo no va bien.
+const STALE_SAMPLE_MS = 60_000;
 
 export function MonitoringSection({ project }: { project: Project }) {
   const queryClient = useQueryClient();
@@ -56,6 +55,7 @@ export function MonitoringSection({ project }: { project: Project }) {
   const data: MetricsResponse | undefined = metrics.data;
   const latest = data?.latest ?? null;
   const series = data?.series ?? [];
+  const sampleAge = useNow(5_000) - (latest?.ts ?? 0);
 
   return (
     <section className="space-y-3">
@@ -64,7 +64,12 @@ export function MonitoringSection({ project }: { project: Project }) {
       </h2>
       <Card>
         <CardContent className="space-y-4 py-4 text-sm">
-          {metrics.isError && <p className="text-destructive">{errorMessage(metrics.error)}</p>}
+          {metrics.isPending && (
+            <p className="text-muted-foreground flex items-center gap-2">
+              <Loader2 className="size-4 animate-spin" /> Cargando métricas…
+            </p>
+          )}
+          <QueryError query={metrics}>No se pudieron cargar las métricas: </QueryError>
           {data && !data.running && (
             <p className="text-muted-foreground">El proyecto no está en marcha: no hay métricas.</p>
           )}
@@ -72,7 +77,7 @@ export function MonitoringSection({ project }: { project: Project }) {
           {data?.lastExit && (
             <div
               role="alert"
-              className={`flex items-start gap-2 rounded-md border p-3 ${data.lastExit.oomKilled ? 'border-destructive/50 text-destructive' : 'border-amber-500/50 text-amber-700 dark:text-amber-300'}`}
+              className={`flex items-start gap-2 rounded-md border p-3 ${data.lastExit.oomKilled ? 'border-destructive/50 text-destructive' : 'border-amber-500/50 text-amber-800 dark:text-amber-300'}`}
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <span>
@@ -100,12 +105,12 @@ export function MonitoringSection({ project }: { project: Project }) {
               <Tile title="Reinicios" value={latest ? String(latest.restartCount) : '—'} />
               <Tile
                 title="CPU (100 % = un núcleo)"
-                value={latest ? `${latest.cpuPercent.toFixed(1)} %` : '—'}
+                value={latest ? formatPercent(latest.cpuPercent) : '—'}
               >
                 <Sparkline
                   label="CPU"
                   points={series.map((p) => ({ ts: p.ts, value: p.cpuPercent }))}
-                  format={(v) => `${v.toFixed(1)} %`}
+                  format={formatPercent}
                 />
               </Tile>
               <Tile
@@ -126,6 +131,16 @@ export function MonitoringSection({ project }: { project: Project }) {
             </div>
           )}
 
+          {data?.running && latest && (
+            <p
+              className={`text-xs ${sampleAge > STALE_SAMPLE_MS ? 'text-amber-800 dark:text-amber-300' : 'text-muted-foreground'}`}
+            >
+              {sampleAge > STALE_SAMPLE_MS
+                ? `Sin datos nuevos desde hace ${formatElapsed(sampleAge)}: puede que el worker esté parado y esto ya no sea cierto.`
+                : `Actualizado hace ${formatElapsed(sampleAge)}`}
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             {data?.running && (
               <Button variant="outline" size="sm" onClick={() => setShowLogs((v) => !v)}>
@@ -143,14 +158,17 @@ export function MonitoringSection({ project }: { project: Project }) {
             </Button>
             {!project.alertsEnabled && <Badge variant="secondary">Alertas silenciadas</Badge>}
           </div>
+          <ErrorText error={toggleAlerts.error} />
 
           {showLogs && data?.running && (
             <LiveLogViewer
               url={api.appLogsUrl(project.id)}
+              label="Logs de la app"
               hint="los valores de las variables se ocultan"
             />
           )}
 
+          <QueryError query={alerts}>No se pudieron cargar las alertas: </QueryError>
           {alerts.data && alerts.data.length > 0 && (
             <div className="space-y-1">
               <p className="text-muted-foreground">Últimas alertas</p>
@@ -158,7 +176,7 @@ export function MonitoringSection({ project }: { project: Project }) {
                 {alerts.data.slice(0, 10).map((a) => (
                   <li key={a.id} className="space-y-0.5 px-3 py-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         <Badge variant="outline">{ALERT_LABELS[a.kind]}</Badge>
                         {!a.delivered && (
                           <span className="text-muted-foreground text-xs">
@@ -170,7 +188,14 @@ export function MonitoringSection({ project }: { project: Project }) {
                         {formatDate(a.createdAt)}
                       </span>
                     </div>
-                    <p className="text-xs break-words">{a.message}</p>
+                    <p className="text-xs break-words">
+                      {a.message}{' '}
+                      {a.deploymentId && (
+                        <Link to={`/deployments/${a.deploymentId}`} className="underline">
+                          Ver el deploy
+                        </Link>
+                      )}
+                    </p>
                   </li>
                 ))}
               </ul>

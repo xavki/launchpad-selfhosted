@@ -5,3 +5,7 @@ packages:
 # pnpm 10 no ejecuta scripts de instalación salvo los autorizados aquí (defensa supply-chain).
 onlyBuiltDependencies:
   - esbuild
+
+# drizzle-kit arrastra por una dependencia abandonada un esbuild con un aviso de seguridad. Solo es de desarrollo.
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.0

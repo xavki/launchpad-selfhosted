@@ -79,8 +79,8 @@ function config({ tls }) {
     routes: [panelRoute, fallbackRoute],
   };
   if (tls) {
-    // El puerto 443 no siempre está libre (Fase 8a: en la VM de Oracle ya lo usa otro servicio) —
-    // configurable con LP_HTTPS_PORT (por defecto 443).
+    // El puerto 443 no siempre está libre (puede usarlo otro servicio del servidor): se elige con
+    // LP_HTTPS_PORT (por defecto 443).
     server.listen = ['__HTTPS_LISTEN__'];
     // TLS en el servidor, con el certificado comodín que gestiona la app tls.
     server.tls_connection_policies = [{}];
@@ -121,11 +121,10 @@ function config({ tls }) {
                     // que el TXT existe se hace contra ellos directamente.
                     resolvers: ['1.1.1.1', '1.0.0.1'],
                     // Cuánto espera Caddy a ver el TXT en los nameservers autoritativos antes de pedir la
-                    // validación. El valor por defecto (2 min) se quedaba corto: medido el 2026-11-26, un
-                    // TXT nuevo en example.com tardó ~119 s y ~206 s en aparecer en los nameservers autoritativos
-                    // (.ns.cloudflare.com), y los intentos fallaban con "timed out waiting for record to
-                    // fully propagate". Caddy sigue comprobando cada pocos segundos, así que un plazo
-                    // mayor no retrasa nada cuando la propagación es rápida. Ver docs/deploy.md §2.
+                    // validación. El valor por defecto (2 min) se queda corto: medido con un dominio real, un
+                    // TXT nuevo tardó entre 119 y 206 s en aparecer en los de Cloudflare, y los intentos fallaban
+                    // con "timed out waiting for record to fully propagate". Caddy sigue comprobando cada pocos
+                    // segundos, así que un plazo mayor no retrasa nada cuando la propagación es rápida.
                     propagation_timeout: '10m',
                   },
                 },

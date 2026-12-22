@@ -641,7 +641,10 @@ describe('correcciones de la prueba manual', () => {
     await reconcileProject(deps, row, () => {});
     const downs = (await alertsOf(proj.id)).filter((a) => a.kind === 'container_down');
     expect(downs).toHaveLength(1);
-    expect(downs[0]?.message).toMatch(/Falta el contenedor/);
+    // Lo que aconseja se puede hacer: mientras consta en marcha, «Arrancar» lo rechaza la API.
+    expect(downs[0]?.message).toBe(
+      'Falta el contenedor de la versión en marcha (¿se borró a mano?). Vuelve a desplegar, o para el proyecto y arráncalo.',
+    );
   });
 });
 

@@ -1,14 +1,17 @@
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Db } from '@launchpad/db';
+import { endOperation } from '../src/db-backup';
 import { detectProject, DetectionError, type Detection } from '../src/detect';
 import { buildArgs } from '../src/docker-build';
 import { loadEnv } from '../src/env';
 import { cloneArgs, gitEnv } from '../src/git';
 import { MAX_LINE_CHARS, sanitizeLine } from '../src/log-sink';
 import { BuildError, validateSource } from '../src/pipeline';
-import { DEFAULT_DOCKERIGNORE, generateDockerfile } from '../src/templates';
+import { LineWriter } from '../src/release';
+import { DEFAULT_DOCKERIGNORE, dockerignoreFor, generateDockerfile } from '../src/templates';
 
 describe('argumentos de git clone', () => {
   const args = cloneArgs('https://github.com/a/b', 'main', '/tmp/x');
@@ -264,6 +267,16 @@ describe('plantillas de Dockerfile', () => {
     expect(file).not.toContain('node');
   });
 
+  it('con .dockerignore propio se respetan sus reglas, pero el .git tampoco entra', () => {
+    // En un sitio estático se publicaría con el resto, y con él todo el historial del repo.
+    expect(dockerignoreFor('borradores\n!.git').trimEnd().split('\n')).toEqual([
+      'borradores',
+      '!.git',
+      '.git', // manda la última regla que coincide
+    ]);
+    expect(dockerignoreFor(null)).toBe(DEFAULT_DOCKERIGNORE);
+  });
+
   it('el .dockerignore por defecto excluye .git, node_modules y ficheros .env', () => {
     expect(DEFAULT_DOCKERIGNORE.split('\n')).toEqual(
       expect.arrayContaining(['.git', 'node_modules', '.env', '.env.*']),
@@ -283,5 +296,47 @@ describe('entorno del worker', () => {
   it('rechaza un BUILD_ROOT relativo sin mostrar valores', () => {
     expect(() => loadEnv({ ...base, BUILD_ROOT: 'builds' })).toThrow(/BUILD_ROOT/);
     expect(() => loadEnv({ ...base, BUILD_ROOT: 'builds' })).not.toThrow(/u:p/);
+  });
+});
+
+describe('salida del release', () => {
+  function written(chunks: string[]): string[] {
+    const lines: string[] = [];
+    const writer = new LineWriter((line) => lines.push(line));
+    for (const chunk of chunks) writer.write(Buffer.from(chunk));
+    writer.flushRest();
+    return lines;
+  }
+
+  it('la corta en líneas, lleguen como lleguen', () => {
+    expect(written(['uno\r\nd', 'os\n\ntr', 'es'])).toEqual(['uno', 'dos', '', 'tres']);
+  });
+
+  it('un proceso que nunca salta de línea no llena la memoria del worker', () => {
+    const lines = written([...Array<string>(200).fill('x'.repeat(64 * 1024)), '\nfin']);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.length).toBeLessThanOrEqual(64 * 1024);
+    expect(lines[1]).toBe('fin');
+  });
+});
+
+describe('cerrar una operación de BD', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('insiste varios minutos: si se rindiera, se desharía una restauración que ya estaba hecha', async () => {
+    vi.useFakeTimers();
+    let down = true;
+    const where = async () => {
+      if (down) throw new Error('ECONNREFUSED');
+    };
+    const db = { update: () => ({ set: () => ({ where }) }) } as unknown as Db;
+    const closing = endOperation(db, 'proyecto').then(
+      () => 'cerrada',
+      () => 'se rinde',
+    );
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    down = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await closing).toBe('cerrada');
   });
 });

@@ -1,4 +1,6 @@
 import { request } from 'node:http';
+import { text } from 'node:stream/consumers';
+import { KeyedLock } from './lock';
 
 // Cliente mínimo de la Admin API de Caddy y las rutas de los proyectos.
 //
@@ -68,7 +70,7 @@ export function proxyRoute(projectId: string, host: string, upstream: string): C
 
 // Ruta externa: mismas cabeceras que las de los proyectos (X-Forwarded-For = IP del cliente, el destino
 // puede fiarse de ella si confía en la IP fija de Caddy) y sin búfer (flush_interval -1): las respuestas
-// en streaming (SSE de Nebula) llegan al cliente al momento. Los WebSockets los pasa reverse_proxy solo.
+// en streaming (SSE) llegan al cliente al momento. Los WebSockets los pasa reverse_proxy solo.
 export function externalProxyRoute(routeId: string, host: string, upstream: string): CaddyRoute {
   return {
     '@id': externalRouteId(routeId),
@@ -128,6 +130,7 @@ export class CaddyClient {
   private readonly url: URL;
   private readonly hostHeader: string;
   private readonly timeoutMs: number;
+  private readonly writes = new KeyedLock();
 
   constructor(options: CaddyClientOptions) {
     this.url = new URL(options.adminUrl);
@@ -142,6 +145,12 @@ export class CaddyClient {
   ): Promise<{ status: number; text: string }> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise((resolve, reject) => {
+      const fail = (error: Error) =>
+        reject(
+          error instanceof CaddyError
+            ? error
+            : new CaddyError(`Admin API de Caddy no disponible: ${error.message}`),
+        );
       const req = request(
         {
           host: this.url.hostname,
@@ -157,22 +166,15 @@ export class CaddyClient {
           },
         },
         (res) => {
-          let text = '';
-          res.setEncoding('utf8');
-          res.on('data', (chunk: string) => (text += chunk));
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, text }));
+          // text() falla si la conexión se corta a la mitad (Caddy se reinicia justo entonces). Escuchando
+          // solo 'end', la promesa no terminaría nunca y el worker se quedaría parado.
+          text(res).then((body) => resolve({ status: res.statusCode ?? 0, text: body }), fail);
         },
       );
       req.on('timeout', () =>
         req.destroy(new CaddyError(`Caddy no respondió en ${this.timeoutMs} ms`)),
       );
-      req.on('error', (error) =>
-        reject(
-          error instanceof CaddyError
-            ? error
-            : new CaddyError(`Admin API de Caddy no disponible: ${error.message}`),
-        ),
-      );
+      req.on('error', fail);
       req.end(payload);
     });
   }
@@ -203,25 +205,42 @@ export class CaddyClient {
     return (JSON.parse(text) as unknown[] | null) ?? [];
   }
 
+  // Escribir una ruta son dos peticiones: mirar si existe y después cambiarla. Van de una en una por ruta, porque
+  // las que se pierden se reponen con un job en marcha (restoreMissingRoutes) y a la vez saldría duplicada.
+  private async write<T>(id: string, fn: (exists: boolean) => Promise<T>): Promise<T> {
+    if (!isManagedRouteId(id))
+      throw new CaddyError(`Id de ruta no gestionado por Launchpad: ${id}`);
+    return this.writes.run(id, async () => fn((await this.getRoute(id)) !== null));
+  }
+
+  // PUT en un índice de una lista = insertar en esa posición: antes de la ruta de 404.
+  private insertRoute(route: CaddyRoute) {
+    return this.expectOk('PUT', `/config/apps/http/servers/${SERVER_NAME}/routes/0`, route);
+  }
+
   // Crea o reemplaza la ruta (idempotente).
   async upsertRoute(route: CaddyRoute): Promise<void> {
     const id = route['@id'];
-    if (!isManagedRouteId(id))
-      throw new CaddyError(`Id de ruta no gestionado por Launchpad: ${id}`);
-    if (await this.getRoute(id)) {
-      await this.expectOk('PATCH', `/id/${encodeURIComponent(id)}`, route);
-    } else {
-      // PUT en un índice de una lista = insertar en esa posición: antes de la ruta de 404.
-      await this.expectOk('PUT', `/config/apps/http/servers/${SERVER_NAME}/routes/0`, route);
-    }
+    await this.write(id, (exists) =>
+      exists
+        ? this.expectOk('PATCH', `/id/${encodeURIComponent(id)}`, route)
+        : this.insertRoute(route),
+    );
+  }
+
+  // Solo si no está: la que haya es más nueva. Devuelve true si la ha puesto.
+  async addMissingRoute(route: CaddyRoute): Promise<boolean> {
+    return this.write(route['@id'], async (exists) => {
+      if (!exists) await this.insertRoute(route);
+      return !exists;
+    });
   }
 
   // Borra la ruta si existe (idempotente). Devuelve true si había algo que borrar.
   async deleteRoute(id: string): Promise<boolean> {
-    if (!isManagedRouteId(id))
-      throw new CaddyError(`Id de ruta no gestionado por Launchpad: ${id}`);
-    if (!(await this.getRoute(id))) return false;
-    await this.expectOk('DELETE', `/id/${encodeURIComponent(id)}`);
-    return true;
+    return this.write(id, async (exists) => {
+      if (exists) await this.expectOk('DELETE', `/id/${encodeURIComponent(id)}`);
+      return exists;
+    });
   }
 }

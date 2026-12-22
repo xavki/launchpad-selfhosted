@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { mkdir, open, rm, statfs } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -18,7 +18,6 @@ import {
   detectDumpFormat,
   DUMP_FORMAT_ADVICE,
   dumpVersionIssue,
-  dumpVersions,
   MANAGED_DB_FLAVORS,
   parseCustomDumpHeader,
   projectIdSchema,
@@ -26,6 +25,8 @@ import {
   type DbJobData,
   type DbOperation,
 } from '@launchpad/shared';
+import { databaseBusy } from '../lib/database-busy';
+import { hasActiveDeployment } from '../lib/deploy-guards';
 import { HttpError, parseOrThrow } from '../lib/errors';
 import { requireAuth } from './auth';
 
@@ -82,13 +83,52 @@ async function readHead(file: string): Promise<Buffer> {
   }
 }
 
+// Antes de recibir un dump: que quepa. Con el mismo margen que las copias del worker (el doble), porque
+// después se restaura en el mismo disco, con una copia previa de los datos actuales.
+async function assertDiskSpace(dir: string, bytes: number) {
+  const { bavail, bsize } = await statfs(dir);
+  const free = bavail * bsize;
+  const needed = bytes * 2;
+  if (free >= needed) return;
+  const mb = (value: number) => Math.ceil(value / 1024 / 1024);
+  throw new HttpError(
+    507,
+    'DISK_FULL',
+    `No hay espacio en el servidor para importar el dump: quedan ${mb(free)} MB libres y hacen falta ${mb(needed)} MB`,
+  );
+}
+
+// Por qué no se ha podido guardar un dump: o se ha cortado quien lo subía (400) o ha fallado el servidor (5xx).
+// El error original va siempre al log.
+function uploadError(request: FastifyRequest, error: unknown): HttpError {
+  if (error instanceof HttpError) return error;
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === 'ECONNRESET' || code === 'ERR_STREAM_PREMATURE_CLOSE') {
+    request.log.warn(error, 'la subida del dump se ha cortado');
+    return new HttpError(400, 'UPLOAD_FAILED', 'La subida se ha interrumpido');
+  }
+  request.log.error(error, 'no se pudo guardar el dump subido');
+  if (code === 'ENOSPC' || code === 'EDQUOT') {
+    return new HttpError(
+      507,
+      'DISK_FULL',
+      'El servidor se ha quedado sin espacio en disco al guardar el dump',
+    );
+  }
+  return new HttpError(
+    500,
+    'IMPORT_NOT_SAVED',
+    'El servidor no ha podido guardar el dump (permisos o disco). El detalle está en el log de la API.',
+  );
+}
+
 // Visibles: sin caducar (las marcadas para borrar ya no se muestran; el worker borra su fichero).
 const notExpired = () =>
   or(isNull(databaseBackup.expiresAt), gt(databaseBackup.expiresAt, new Date()));
 
 // Rutas bajo /api/projects/:id/database/...
 export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
   // El dump se recibe como stream (sin cargarlo en memoria); el tope se aplica al escribirlo.
   app.addContentTypeParser('application/octet-stream', (_request, payload, done) =>
     done(null, payload),
@@ -111,16 +151,6 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
     return row;
   }
 
-  function busy(row: { status: string; operation: string | null }): HttpError {
-    return new HttpError(
-      409,
-      'DATABASE_BUSY',
-      row.operation
-        ? `La base de datos está ocupada (${row.operation}): espera a que termine`
-        : `La base de datos no está lista (${row.status})`,
-    );
-  }
-
   // Marca la operación SOLO si la BD está lista y libre: condicional en SQL, así dos peticiones a la vez
   // no pueden lanzar dos operaciones.
   async function claim(id: string, operation: DbOperation) {
@@ -135,7 +165,18 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
         ),
       )
       .returning({ id: managedDatabase.projectId });
-    if (!claimed) throw busy(await loadDb(id));
+    if (!claimed) throw databaseBusy(await loadDb(id));
+  }
+
+  // Con un deploy a medias no se reemplazan los datos (ver lib/deploy-guards.ts).
+  async function assertNoActiveDeployment(id: string) {
+    if (await hasActiveDeployment(app.db, id)) {
+      throw new HttpError(
+        409,
+        'DEPLOY_IN_PROGRESS',
+        'Hay un deploy en curso: espera a que termine para reemplazar los datos',
+      );
+    }
   }
 
   async function release(id: string) {
@@ -226,6 +267,7 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
     if (backup.status !== 'ok') {
       throw new HttpError(409, 'BACKUP_NOT_READY', 'La copia no está completa');
     }
+    await assertNoActiveDeployment(id);
     await claim(id, 'restore');
     await enqueueOrRelease(request, id, { kind: 'db-restore', projectId: id, backupId });
     return reply.status(202).send({ status: 'restoring' });
@@ -255,7 +297,8 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
     const id = idParam(request.params);
     await loadProject(id);
     const row = await loadDb(id);
-    if (row.status !== 'ready' || row.operation !== null) throw busy(row);
+    if (row.status !== 'ready' || row.operation !== null) throw databaseBusy(row);
+    await assertNoActiveDeployment(id);
     if (!request.headers['content-type']?.startsWith('application/octet-stream')) {
       throw new HttpError(
         415,
@@ -266,11 +309,16 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
     const limit = app.env.IMPORT_MAX_MB * 1024 * 1024;
     const tooLarge = () =>
       new HttpError(413, 'TOO_LARGE', `El dump no puede superar ${app.env.IMPORT_MAX_MB} MB`);
-    if (Number(request.headers['content-length'] ?? 0) > limit) throw tooLarge();
+    const announced = Number(request.headers['content-length'] ?? 0);
+    if (announced > limit) throw tooLarge();
 
     const importId = randomUUID();
     const file = insideDir(app.env.IMPORTS_DIR, importId);
-    await mkdir(app.env.IMPORTS_DIR, { recursive: true, mode: 0o700 });
+    // Que no se pueda borrar no debe tapar el error que se está tratando.
+    const discard = () =>
+      rm(file, { force: true }).catch((error: unknown) =>
+        request.log.warn(error, 'no se pudo borrar el dump subido'),
+      );
     let received = 0;
     const counter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
@@ -280,40 +328,40 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
       },
     });
     try {
+      await mkdir(app.env.IMPORTS_DIR, { recursive: true, mode: 0o700 });
+      await assertDiskSpace(app.env.IMPORTS_DIR, announced);
       await pipeline(
         request.body as NodeJS.ReadableStream,
         counter,
         createWriteStream(file, { mode: 0o600 }),
       );
     } catch (error) {
-      await rm(file, { force: true });
-      if (error instanceof HttpError) throw error;
-      throw new HttpError(400, 'UPLOAD_FAILED', 'La subida se ha interrumpido');
+      await discard();
+      throw uploadError(request, error);
     }
     try {
       if (received === 0) throw new HttpError(400, 'EMPTY_DUMP', 'El fichero está vacío');
       const head = await readHead(file);
       const format = detectDumpFormat(head);
-      if (!format) {
+      if (format !== 'custom') {
         throw new HttpError(
           400,
           'INVALID_DUMP',
-          `No parece un dump de PostgreSQL. ${DUMP_FORMAT_ADVICE}`,
+          `${format === 'plain' ? 'Es un dump en SQL plano, que no se importa.' : 'No parece un dump de PostgreSQL.'} ${DUMP_FORMAT_ADVICE}`,
         );
       }
-      const versions =
-        format === 'custom'
-          ? (parseCustomDumpHeader(head) ?? { from: null, by: null })
-          : dumpVersions(head.toString('utf8'));
+      const versions = parseCustomDumpHeader(head) ?? { from: null, by: null };
       const issue = dumpVersionIssue(versions);
       if (issue) throw new HttpError(400, 'DUMP_TOO_NEW', issue);
+      // Otra vez: la subida puede haber durado minutos.
+      await assertNoActiveDeployment(id);
       await claim(id, 'import');
-      await enqueueOrRelease(request, id, { kind: 'db-import', projectId: id, importId, format });
+      await enqueueOrRelease(request, id, { kind: 'db-import', projectId: id, importId });
       return reply
         .status(202)
-        .send({ status: 'importing', format, sizeBytes: received, sourceVersion: versions.from });
+        .send({ status: 'importing', sizeBytes: received, sourceVersion: versions.from });
     } catch (error) {
-      await rm(file, { force: true });
+      await discard();
       throw error;
     }
   });
@@ -334,7 +382,7 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
 // Rutas bajo /api: descarga por id de copia (también de proyectos borrados) y copias finales de proyectos
 // borrados (30 días).
 export const backupDownloadRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get('/database-backups/orphans', async () => {
     const rows = await app.db
@@ -363,22 +411,40 @@ export const backupDownloadRoutes: FastifyPluginAsync = async (app) => {
       throw new HttpError(404, 'NOT_FOUND', 'Copia no encontrada');
     }
     const file = insideDir(app.env.BACKUPS_DIR, row.id);
-    const info = await stat(file).catch(() => null);
-    if (!info?.isFile()) throw new HttpError(404, 'NOT_FOUND', 'El fichero de la copia no existe');
-    await app.db.insert(databaseEvent).values({
-      projectId: row.projectId,
-      projectName: row.projectName,
-      kind: 'downloaded',
-      detail: `Copia ${row.kind} del ${row.createdAt.toISOString()}`,
+    // Se abre ANTES de responder: si no se puede leer, el panel recibe un error (y no una descarga cortada), y
+    // solo consta como descargada una copia que se ha podido abrir.
+    const handle = await open(file, 'r').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        throw new HttpError(404, 'NOT_FOUND', 'El fichero de la copia no existe');
+      }
+      request.log.error(error, 'no se pudo leer el fichero de la copia');
+      throw new HttpError(
+        500,
+        'BACKUP_UNREADABLE',
+        'El servidor no puede leer el fichero de la copia. El detalle está en el log de la API.',
+      );
     });
-    const stamp = row.createdAt.toISOString().slice(0, 16).replace(/[:T]/g, '-');
-    // El nombre del proyecto es un slug validado ([a-z0-9-]): seguro en la cabecera.
-    const filename = `${row.projectName}-${row.kind}-${stamp}.dump`;
-    return reply
-      .header('content-type', 'application/octet-stream')
-      .header('content-length', String(info.size))
-      .header('content-disposition', `attachment; filename="${filename}"`)
-      .header('cache-control', 'no-store')
-      .send(createReadStream(file));
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new HttpError(404, 'NOT_FOUND', 'El fichero de la copia no existe');
+      await app.db.insert(databaseEvent).values({
+        projectId: row.projectId,
+        projectName: row.projectName,
+        kind: 'downloaded',
+        detail: `Copia ${row.kind} del ${row.createdAt.toISOString()}`,
+      });
+      const stamp = row.createdAt.toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      // El nombre del proyecto es un slug validado ([a-z0-9-]): seguro en la cabecera.
+      const filename = `${row.projectName}-${row.kind}-${stamp}.dump`;
+      return reply
+        .header('content-type', 'application/octet-stream')
+        .header('content-length', String(info.size))
+        .header('content-disposition', `attachment; filename="${filename}"`)
+        .header('cache-control', 'no-store')
+        .send(handle.createReadStream());
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
   });
 };

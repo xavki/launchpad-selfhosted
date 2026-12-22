@@ -1,5 +1,6 @@
 {
   "name": "launchpad",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.9",
@@ -12,6 +13,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:instalacion": "node e2e/instalacion.mjs",
     "build": "pnpm -r build",
     "db:up": "docker compose -f docker-compose.dev.yml up -d --wait",
     "db:down": "docker compose -f docker-compose.dev.yml down",

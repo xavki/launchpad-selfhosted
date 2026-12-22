@@ -1,14 +1,15 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { project } from '@launchpad/db';
+import { managedDbVolumeName } from '@launchpad/shared';
 import { projectRouteId } from '../src/caddy';
-import { appContainerName, projectNetworkName } from '../src/docker-resources';
+import { appContainerName, ensureDbVolume, projectNetworkName } from '../src/docker-resources';
 import { handleJob } from '../src/jobs';
 import { processDeployment } from '../src/pipeline';
 import { reconcileAll } from '../src/reconcile';
 import { cleanupProject } from '../src/runtime';
 import { httpViaCaddy, projectHostName, TEST, waitForCaddy } from './caddy-harness';
-import { fixtureClone, nodeApp } from './helpers';
+import { failingOnce, fixtureClone, nodeApp } from './helpers';
 import { createRuntimeContext } from './runtime-context';
 
 // Operaciones sobre proyectos con Docker y Caddy reales: parar, arrancar, limpiar, sincronizar,
@@ -129,6 +130,54 @@ describe('limpieza al borrar un proyecto', () => {
     // La imagen se conserva (la limpieza de imágenes es de la Fase 8).
     await ctx.docker.getImage(dep.imageTag!).inspect();
   });
+});
+
+describe('limpieza con un servicio que falla un momento', () => {
+  it('insiste: el proyecto ya no existe, así que nadie más retiraría su app', async () => {
+    const proj = await ctx.newProject({ subdomain: 'insiste' });
+    const { dep } = await ctx.deploy(proj.id, fixtureClone('static'));
+    expect(dep.status).toBe('running');
+    await ctx.db.delete(project).where(eq(project.id, proj.id));
+
+    const deps = ctx.deps();
+    const result = await cleanupProject(
+      {
+        ...deps,
+        db: failingOnce(deps.db, 'select'),
+        caddy: failingOnce(deps.caddy, 'deleteRoute'),
+        // Al buscar sus contenedores y, después, al ir a retirar el que hay.
+        docker: failingOnce(failingOnce(deps.docker, 'listContainers'), 'getContainer'),
+      },
+      proj.id,
+    );
+    expect(result).toMatchObject({ route: true, containers: 1, network: true });
+    expect((await httpViaCaddy(projectHostName('insiste'))).status).toBe(404);
+    expect(await exists(appContainerName(dep.id))).toBe(false);
+  });
+
+  it('si algo no hay forma de retirarlo, retira lo demás y dice qué queda', async () => {
+    const proj = await ctx.newProject({ subdomain: 'atascado' });
+    const { dep } = await ctx.deploy(proj.id, fixtureClone('static'));
+    const volume = managedDbVolumeName(proj.id);
+    await ensureDbVolume(ctx.docker, proj.id, volume);
+    await ctx.db.delete(project).where(eq(project.id, proj.id));
+
+    const remove = () => Promise.reject(new Error('device or resource busy'));
+    const stuck = new Proxy(ctx.docker, {
+      get(target, prop) {
+        if (prop !== 'getContainer') return Reflect.get(target, prop) as unknown;
+        return (id: string) => Object.assign(target.getContainer(id), { remove });
+      },
+    });
+    const job = { kind: 'cleanup', projectId: proj.id } as const;
+    expect(await handleJob({ ...ctx.deps(), docker: stuck }, job, log)).toMatch(
+      /^failed: Quedan restos.*device or resource busy/,
+    );
+    expect(await exists(appContainerName(dep.id))).toBe(true);
+    expect((await httpViaCaddy(projectHostName('atascado'))).status).toBe(404);
+    await expect(ctx.docker.getNetwork(projectNetworkName(proj.id)).inspect()).rejects.toThrow();
+    await expect(ctx.docker.getVolume(volume).inspect()).rejects.toThrow();
+  }, 90_000);
 });
 
 describe('SEGURIDAD: propiedad de los recursos', () => {

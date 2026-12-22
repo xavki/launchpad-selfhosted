@@ -21,7 +21,14 @@ RUN pnpm --filter @launchpad/api deploy --prod --legacy /out
 RUN pnpm --filter @launchpad/db build
 
 FROM node:${NODE_VERSION}-alpine AS runtime
-RUN addgroup -S launchpad && adduser -S launchpad -G launchpad
+# Parches de seguridad de Alpine, y fuera npm, corepack y yarn: la API solo ejecuta `node`, y de sus dependencias
+# sale la mayoría de vulnerabilidades de la imagen base.
+RUN apk upgrade --no-cache \
+  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# uid y gid fijos: el worker (root) da estos números a los volúmenes de copias y de importaciones (API_UID en
+# apps/worker/src/data-dirs.ts). Con los que elige adduser, la API no podría leer ni escribir en ellos.
+RUN addgroup -S -g 10001 launchpad && adduser -S -u 10001 -G launchpad launchpad
 WORKDIR /app
 COPY --from=build --chown=launchpad:launchpad /out/package.json ./package.json
 COPY --from=build --chown=launchpad:launchpad /out/node_modules ./node_modules

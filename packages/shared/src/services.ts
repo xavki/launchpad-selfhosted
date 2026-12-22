@@ -9,7 +9,7 @@ import { z } from 'zod';
 // - launchpad-db: BD gestionada de un proyecto (Fase 7; etiquetas + nombre exacto según el proyecto).
 // - platform: los del propio Launchpad (Caddy, Postgres, Redis...), reconocidos por NOMBRE
 //   (PLATFORM_CONTAINERS). Un nombre lo puede poner cualquiera, así que no da ningún privilegio.
-// - external: todo lo demás (Nebula, n8n...).
+// - external: todo lo demás (n8n, otra web...).
 export const SERVICE_GROUPS = ['launchpad-app', 'launchpad-db', 'platform', 'external'] as const;
 export type ServiceGroup = (typeof SERVICE_GROUPS)[number];
 

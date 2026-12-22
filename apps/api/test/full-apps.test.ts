@@ -17,7 +17,7 @@ import {
 let ctx: TestContext;
 let cookie: string;
 
-const base = { name: 'app', repoUrl: 'https://github.com/xavki/app', subdomain: 'app' };
+const base = { name: 'app', repoUrl: 'https://github.com/usuario/app', subdomain: 'app' };
 
 beforeAll(async () => {
   ctx = await createTestContext({ env: { LOGIN_RATE_LIMIT_MAX: '1000' } });

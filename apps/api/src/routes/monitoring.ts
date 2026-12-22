@@ -20,6 +20,7 @@ import {
   type MetricSample,
   type MetricsResponse,
 } from '@launchpad/shared';
+import { closeWhenSessionEnds } from '../auth/session';
 import { HttpError, parseOrThrow } from '../lib/errors';
 import { requireAuth } from './auth';
 
@@ -127,6 +128,7 @@ export const monitoringRoutes: FastifyPluginAsync<MonitoringOptions> = async (ap
       reader.disconnect();
     };
     raw.on('close', close);
+    closeWhenSessionEnds(request, raw, close, heartbeatMs);
     openStreams.add(close);
 
     try {

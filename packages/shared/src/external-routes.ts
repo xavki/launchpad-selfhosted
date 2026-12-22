@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { portSchema, RESERVED_SUBDOMAINS, SLUG_REGEX } from './project';
 
 // Rutas externas: <subdominio>.<BASE_DOMAIN> → un servicio de la VM que no despliega Launchpad (p. ej. el
-// proxy de Nebula). Caddy termina el TLS con el certificado comodín y reenvía por una red Docker DEDICADA
+// proxy de otra web). Caddy termina el TLS con el certificado comodín y reenvía por una red Docker DEDICADA
 // a ese servicio (launchpad-ext-<red>), a la que solo se conecta Caddy por parte de Launchpad.
 
 export const EXTERNAL_NETWORK_PREFIX = 'launchpad-ext-';
@@ -22,7 +22,7 @@ export function caddyIpInSubnet(subnet: string): string {
 }
 
 // Las rutas externas pueden usar subdominios reservados por entorno (RESERVED_SUBDOMAINS de la VM, como
-// "nebula", que impiden a un PROYECTO quedárselos), pero nunca los fijos de la plataforma (launchpad...).
+// "n8n", que impiden a un PROYECTO quedárselos), pero nunca los fijos de la plataforma (launchpad...).
 export const externalSubdomainSchema = z
   .string()
   .trim()

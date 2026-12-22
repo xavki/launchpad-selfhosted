@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Db } from '@launchpad/db';
-import { projectRouteId, routeUpstream } from '../src/caddy';
+import type Docker from 'dockerode';
+import { eq } from 'drizzle-orm';
+import { deployment, type Db } from '@launchpad/db';
+import type { Alerter } from '../src/alerts';
+import { projectRouteId, proxyRoute, routeUpstream } from '../src/caddy';
 import { appContainerName } from '../src/docker-resources';
 import { handleJob } from '../src/jobs';
 import { Lock } from '../src/lock';
 import { processDeployment } from '../src/pipeline';
-import { reconcileAll, recoverStarting } from '../src/reconcile';
+import { reconcileAll, recoverStarting, restoreMissingRoutes } from '../src/reconcile';
 import { upstreamFor, type ReleaseHooks } from '../src/runtime';
 import { httpViaCaddy, projectHostName } from './caddy-harness';
 import { fixtureClone, nodeApp } from './helpers';
@@ -46,6 +49,15 @@ async function currentUpstream(projectId: string) {
   return routeUpstream(await ctx.caddy.getRoute(projectRouteId(projectId)));
 }
 
+// Guarda lo que se avisaría a Discord.
+function captureAlerts() {
+  const sent: unknown[] = [];
+  const alerter = {
+    notify: async (alert: unknown) => (sent.push(alert), 'sent'),
+  } as unknown as Alerter;
+  return { sent, alerter };
+}
+
 async function containerExists(deploymentId: string) {
   return ctx.docker
     .getContainer(appContainerName(deploymentId))
@@ -64,7 +76,7 @@ async function withV1(subdomain: string) {
 }
 
 describe('interrupciones del worker durante el cambio de versión', () => {
-  it('ANTES del cambio de ruta: la v2 se marca fallida, se borra su contenedor y la v1 sigue', async () => {
+  it('ANTES del cambio de ruta: la v2 se marca fallida, se avisa, se borra su contenedor y la v1 sigue', async () => {
     const { proj, v1 } = await withV1('crash-before');
     const v2 = await ctx.newDeployment(proj.id);
     const crash = crashAt('beforeSwitch');
@@ -75,13 +87,23 @@ describe('interrupciones del worker durante el cambio de versión', () => {
     expect(await currentUpstream(proj.id)).toBe(upstreamFor(v1.id, v1.port));
 
     // "Reinicio" del worker.
-    expect(await recoverStarting(ctx.deps(), log)).toBe(1);
+    const { sent, alerter } = captureAlerts();
+    expect(await recoverStarting(ctx.deps(undefined, { alerter }), log)).toBe(1);
     await reconcileAll(ctx.deps(), log);
 
     expect(await ctx.load(v2.id)).toMatchObject({
       status: 'failed',
       error: 'El worker se detuvo durante el arranque de la versión',
     });
+    // Como con cualquier deploy fallido: si fue un push, nadie está mirando el panel.
+    expect(sent).toEqual([
+      {
+        projectId: proj.id,
+        kind: 'deploy_failed',
+        deploymentId: v2.id,
+        message: 'El worker se detuvo durante el arranque de la versión',
+      },
+    ]);
     expect(await containerExists(v2.id)).toBe(false);
     expect((await ctx.load(v1.id)).status).toBe('running');
     expect((await httpViaCaddy(projectHostName('crash-before'))).body).toBe('v1');
@@ -175,9 +197,14 @@ describe('interrupciones del worker durante el cambio de versión', () => {
       log,
     );
     await crash.arrived;
-    await recoverStarting(ctx.deps(), log);
+    const { sent, alerter } = captureAlerts();
+    await recoverStarting(ctx.deps(undefined, { alerter }), log);
     await reconcileAll(ctx.deps(), log);
-    expect((await ctx.load(dep.id)).status).toBe('stopped');
+    const after = await ctx.load(dep.id);
+    expect(after.status).toBe('stopped');
+    // No es un deploy fallido ni hay ninguna otra versión sirviendo.
+    expect(sent).toEqual([]);
+    expect(after.log).not.toContain('sigue activa');
     expect((await httpViaCaddy(projectHostName('crash-start'))).status).toBe(503);
   });
 });
@@ -224,5 +251,108 @@ describe('reconciliación concurrente', () => {
     release();
     await job;
     expect(await lock.tryRun(async () => 'ok')).toBe('ok');
+  });
+});
+
+// Docker de verdad, salvo la llamada que se cambia.
+function dockerWith(overrides: Partial<Pick<Docker, 'listContainers' | 'getContainer'>>): Docker {
+  return new Proxy(ctx.docker, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(overrides, prop) ?? Reflect.get(target, prop);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+describe('Caddy se reinicia durante un build', () => {
+  it('las rutas que faltan vuelven sin esperar a que acabe; un cambio de versión en curso no se toca', async () => {
+    const { proj, v1 } = await withV1('sin-ruta');
+    const switching = await withV1('cambiando');
+    await ctx.newDeployment(switching.proj.id, { status: 'starting' });
+    // Lo que queda tras reiniciar Caddy: sus rutas vivían en memoria.
+    await ctx.caddy.deleteRoute(projectRouteId(proj.id));
+    await ctx.caddy.deleteRoute(projectRouteId(switching.proj.id));
+    expect((await httpViaCaddy(projectHostName('sin-ruta'))).status).toBe(404);
+
+    expect(await restoreMissingRoutes(ctx.deps(), log)).toBe(1);
+    expect((await httpViaCaddy(projectHostName('sin-ruta'))).body).toBe('v1');
+    expect(await currentUpstream(proj.id)).toBe(upstreamFor(v1.id, v1.port));
+    expect(await ctx.caddy.getRoute(projectRouteId(switching.proj.id))).toBeNull();
+    // Con todo en su sitio no escribe nada (cada escritura corta los WebSockets abiertos).
+    expect(await restoreMissingRoutes(ctx.deps(), log)).toBe(0);
+  });
+
+  // Lo que vio al empezar: que no había ninguna ruta.
+  const caddyWithoutRoutes = () =>
+    Object.assign(Object.create(ctx.caddy) as typeof ctx.caddy, { listRoutes: async () => [] });
+
+  it('no se pisa la ruta que el job en curso pone mientras tanto', async () => {
+    const { proj } = await withV1('ruta-del-job');
+    const upstream = 'lp-app-version-nueva:3000';
+    await ctx.caddy.upsertRoute(proxyRoute(proj.id, projectHostName('ruta-del-job'), upstream));
+    const deps = ctx.deps(undefined, { caddy: caddyWithoutRoutes() });
+    expect(await restoreMissingRoutes(deps, log)).toBe(0);
+    expect(await currentUpstream(proj.id)).toBe(upstream);
+  });
+
+  it('no se repone la ruta de una versión que deja de estar en marcha mientras tanto', async () => {
+    const { proj, v1 } = await withV1('recien-parado');
+    await ctx.caddy.deleteRoute(projectRouteId(proj.id));
+    // Mientras prepara la red del proyecto (una consulta a Docker), el administrador lo borra o lo para.
+    const docker = dockerWith({
+      getContainer: ((id: string) => {
+        const container = ctx.docker.getContainer(id);
+        const inspect = container.inspect.bind(container) as () => Promise<unknown>;
+        container.inspect = (async () => {
+          await ctx.db
+            .update(deployment)
+            .set({ status: 'stopped' })
+            .where(eq(deployment.id, v1.id));
+          return inspect();
+        }) as typeof container.inspect;
+        return container;
+      }) as Docker['getContainer'],
+    });
+    expect(await restoreMissingRoutes(ctx.deps(undefined, { docker }), log)).toBe(0);
+    expect(await ctx.caddy.getRoute(projectRouteId(proj.id))).toBeNull();
+  });
+});
+
+describe('fallos de Docker en mal momento', () => {
+  it('al retirar la versión anterior: la nueva ya está en marcha y no queda como fallida', async () => {
+    const { proj, v1 } = await withV1('fallo-al-retirar');
+    let committed = false;
+    const docker = dockerWith({
+      listContainers: ((...args: Parameters<Docker['listContainers']>) => {
+        if (committed) throw new Error('socket hang up');
+        return ctx.docker.listContainers(...args);
+      }) as Docker['listContainers'],
+    });
+    const hooks: ReleaseHooks = { afterCommit: async () => void (committed = true) };
+    const v2 = await ctx.deploy(proj.id, fixtureClone(nodeApp('v2')), { docker, hooks });
+    expect(v2.status).toBe('running');
+    expect(v2.dep).toMatchObject({ status: 'running', error: null });
+    expect(v2.dep.log).toMatch(/AVISO: .*socket hang up/);
+    // La anterior la retira la siguiente reconciliación, y la nueva sigue sirviendo.
+    expect(await containerExists(v1.id)).toBe(true);
+    await reconcileAll(ctx.deps(), log);
+    expect(await containerExists(v1.id)).toBe(false);
+    expect((await httpViaCaddy(projectHostName('fallo-al-retirar'))).body).toContain('v2');
+  });
+
+  it('un cambio de versión que no se puede resolver no impide resolver los demás', async () => {
+    const stuck = await ctx.newDeployment((await ctx.newProject()).id, { status: 'starting' });
+    const other = await ctx.newDeployment((await ctx.newProject()).id, { status: 'starting' });
+    const docker = dockerWith({
+      getContainer: ((id: string) =>
+        id === appContainerName(stuck.id)
+          ? { inspect: () => Promise.reject(new Error('socket hang up')) }
+          : ctx.docker.getContainer(id)) as Docker['getContainer'],
+    });
+    expect(await recoverStarting(ctx.deps(undefined, { docker }), log)).toBe(1);
+    expect((await ctx.load(other.id)).status).toBe('failed');
+    // El otro se queda como está para la siguiente vuelta, y se dice.
+    expect((await ctx.load(stuck.id)).status).toBe('starting');
+    expect(logs.join('\n')).toContain(`${stuck.id}: error: socket hang up`);
   });
 });

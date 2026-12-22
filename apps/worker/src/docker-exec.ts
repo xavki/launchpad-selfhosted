@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { PassThrough, type Readable, type Writable } from 'node:stream';
+import { Writable, type Duplex, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type Docker from 'dockerode';
 
 // `docker exec` dentro de un contenedor de Launchpad (Fase 7: la BD gestionada). El worker administra la
@@ -14,8 +15,8 @@ import type Docker from 'dockerode';
 // devolvía «fin»). Por eso, con stdin, la orden escribe su salida en ficheros de /tmp (tmpfs) y el worker
 // los lee al terminar con un segundo exec, sin stdin.
 
-// La orden (con stdin) no terminó dentro de su plazo: no consumió la entrada o no salió. Nunca se queda
-// colgada en silencio: quien llama recibe este error y decide (p. ej., no tocar la BD).
+// La orden no terminó dentro de su plazo (con stdin, quizá no consumió la entrada). Nunca se queda colgada en
+// silencio: quien llama recibe este error y decide (p. ej., no tocar la BD).
 export class ExecTimeoutError extends Error {}
 
 export interface ExecResult {
@@ -25,66 +26,83 @@ export interface ExecResult {
 }
 
 const MAX_CAPTURE = 256 * 1024;
+// Órdenes cortas (psql, rm, cat...). Las largas (pg_dump, pg_restore) indican el suyo.
+const DEFAULT_TIMEOUT_MS = 60_000;
 
-function capture(stream: PassThrough, limit: number): () => string {
+// Guarda como mucho `limit` bytes: un resultado corto o un mensaje de error. El resto se descarta.
+function capture(limit: number) {
   const chunks: Buffer[] = [];
   let size = 0;
-  stream.on('data', (chunk: Buffer) => {
-    if (size >= limit) return;
-    chunks.push(chunk);
-    size += chunk.length;
-  });
-  return () => Buffer.concat(chunks).toString('utf8').slice(0, limit);
+  return {
+    add(chunk: Buffer) {
+      if (size < limit) chunks.push(chunk);
+      size += chunk.length;
+    },
+    text: () => Buffer.concat(chunks).subarray(0, limit).toString('utf8'),
+  };
 }
 
-type HijackedStream = NodeJS.ReadWriteStream & { end: () => void; destroy: () => void };
-
-// Exec SIN stdin: la salida llega entera por el stream (stdout a `stdout` si se indica).
-async function execPlain(
-  docker: Docker,
-  container: string,
-  cmd: string[],
-  stdoutTarget?: Writable,
-): Promise<ExecResult> {
-  const exec = await docker
-    .getContainer(container)
-    .exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
-  const stream = (await exec.start({ hijack: true, stdin: false })) as HijackedStream;
-  const out = new PassThrough();
-  const err = new PassThrough();
-  const stderr = capture(err, MAX_CAPTURE);
-  const stdout = stdoutTarget ? () => '' : capture(out, MAX_CAPTURE);
-  if (stdoutTarget) out.pipe(stdoutTarget, { end: false });
-  // Demultiplexado propio (cabecera de 8 bytes: canal + tamaño) dentro del evento 'data'.
+// La salida de Docker llega mezclada: cada trozo lleva una cabecera de 8 bytes (canal y tamaño). Devuelve
+// solo la salida normal; los errores van a `onStderr`.
+async function* stdoutOf(stream: AsyncIterable<Buffer>, onStderr: (chunk: Buffer) => void) {
   let pending: Buffer = Buffer.alloc(0);
-  stream.on('data', (chunk: Buffer) => {
+  for await (const chunk of stream) {
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
     while (pending.length >= 8) {
       const size = pending.readUInt32BE(4);
       if (pending.length < 8 + size) break;
       const payload = pending.subarray(8, 8 + size);
-      (pending[0] === 2 ? err : out).write(payload);
+      const channel = pending[0];
       pending = pending.subarray(8 + size);
+      if (channel === 2) onStderr(payload);
+      else yield payload;
     }
-  });
-  await new Promise<void>((resolve, reject) => {
-    stream.on('end', resolve);
-    stream.on('close', resolve);
-    stream.on('error', reject);
-  });
-  out.end();
-  err.end();
-  // `out` está en modo "pipe" hacia `stdoutTarget`: lo que se ha escrito en `out` todavía puede no haberse
-  // entregado a `stdoutTarget` (por ejemplo, si el disco va más lento que la salida). Desenlazarlo justo
-  // después de `end()` cortaba la tubería antes de entregar lo último: con una salida de varios MB, el
-  // fichero quedaba truncado sin ningún error (`pg_restore --list` no lo nota, porque solo lee la cabecera;
-  // una restauración real sí, con "end of file" o un pg_dump incompleto). Se espera a que `out` termine de
-  // vaciarse hacia `stdoutTarget` (su propio 'end', que solo llega cuando el destino ha consumido todo).
-  if (stdoutTarget) {
-    await new Promise<void>((resolve) => out.once('end', resolve));
-    out.unpipe(stdoutTarget);
   }
-  return { code: await exitCode(exec, 5_000), stdout: stdout(), stderr: stderr() };
+  if (pending.length > 0) throw new Error('La salida de Docker se ha cortado a medias');
+}
+
+// Exec SIN stdin. `pipeline` se encarga de lo que hacía falta para una copia de seguridad fiable: espera al
+// disco (si va lento se deja de leer de Docker, sin acumular la salida en memoria), no termina hasta que el
+// último byte está escrito y, si el destino falla (disco lleno), corta la lectura y lanza ese error.
+async function execPlain(
+  docker: Docker,
+  container: string,
+  cmd: string[],
+  opts: { stdout?: Writable; timeoutMs?: number } = {},
+): Promise<ExecResult> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const exec = await docker
+    .getContainer(container)
+    .exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
+  const stream = (await exec.start({ hijack: true, stdin: false })) as Duplex;
+  const out = capture(MAX_CAPTURE);
+  const err = capture(MAX_CAPTURE);
+  const target =
+    opts.stdout ??
+    new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        out.add(chunk);
+        done();
+      },
+    });
+  const signal = AbortSignal.timeout(timeoutMs);
+  // Si se agota el plazo o falla el destino, se corta también la conexión: si no, la lectura seguiría
+  // esperando un trozo que quizá no llegue nunca.
+  signal.addEventListener('abort', () => stream.destroy(), { once: true });
+  target.once('error', () => stream.destroy());
+  try {
+    await pipeline(stdoutOf(stream, err.add), target, { signal });
+  } catch (error) {
+    stream.destroy();
+    if (signal.aborted) throw timeoutError(timeoutMs);
+    // El motivo de verdad es el fallo del destino, no que después se cortara la lectura.
+    throw target.errored ?? error;
+  }
+  return { code: await exitCode(exec, 5_000), stdout: out.text(), stderr: err.text() };
+}
+
+function timeoutError(timeoutMs: number, hint = ''): ExecTimeoutError {
+  return new ExecTimeoutError(`la orden no terminó en ${Math.round(timeoutMs / 1000)} s${hint}`);
 }
 
 async function exitCode(exec: Docker.Exec, timeoutMs: number): Promise<number> {
@@ -116,10 +134,26 @@ export async function execIn(
   cmd: string[],
   opts: { stdin?: Readable; stdout?: Writable; timeoutMs?: number } = {},
 ): Promise<ExecResult> {
-  if (!opts.stdin) return execPlain(docker, container, cmd, opts.stdout);
-  if (opts.stdout) throw new Error('execIn: stdin y stdout a la vez no están soportados');
+  try {
+    if (!opts.stdin) return await execPlain(docker, container, cmd, opts);
+    if (opts.stdout) throw new Error('execIn: stdin y stdout a la vez no están soportados');
+    return await execWithInput(docker, container, cmd, opts.stdin, opts.timeoutMs);
+  } finally {
+    // También si Docker no llega a lanzar la orden: nadie más cerraría esos ficheros.
+    opts.stdin?.destroy();
+    opts.stdout?.destroy();
+  }
+}
 
-  // Con stdin: la salida a ficheros de /tmp (ver arriba). Los nombres son aleatorios (no los elige nadie).
+async function execWithInput(
+  docker: Docker,
+  container: string,
+  cmd: string[],
+  input: Readable,
+  // Restaurar una BD grande puede tardar: por defecto, hasta 6 horas (en total, con el envío).
+  timeoutMs = 6 * 60 * 60 * 1000,
+): Promise<ExecResult> {
+  // La salida va a ficheros de /tmp (ver arriba). Los nombres son aleatorios (no los elige nadie).
   const id = randomBytes(8).toString('hex');
   const outFile = `/tmp/lp-exec-${id}.out`;
   const errFile = `/tmp/lp-exec-${id}.err`;
@@ -130,24 +164,18 @@ export async function execIn(
     AttachStdout: true,
     AttachStderr: true,
   });
-  const stream = (await exec.start({ hijack: true, stdin: true })) as HijackedStream;
+  const stream = (await exec.start({ hijack: true, stdin: true })) as Duplex;
   stream.on('data', () => {});
-  const input = opts.stdin;
   // Plazo TOTAL: envío de los datos y espera del código de salida. Si una orden deja de leer su stdin sin
   // terminar (o el daemon no devuelve el control), el envío se quedaría esperando un `drain` que no llega:
   // al agotarse el plazo se cortan el socket y la entrada y se lanza ExecTimeoutError.
-  const timeoutMs = opts.timeoutMs ?? 6 * 60 * 60 * 1000;
   const deadline = Date.now() + timeoutMs;
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       stream.destroy();
       input.destroy();
-      reject(
-        new ExecTimeoutError(
-          `la orden no terminó en ${Math.round(timeoutMs / 1000)} s (¿no consumió su entrada?)`,
-        ),
-      );
+      reject(timeoutError(timeoutMs, ' (¿no consumió su entrada?)'));
     }, timeoutMs);
   });
   try {
@@ -215,9 +243,11 @@ export async function execIn(
         if (isClosedPipeError(error)) stopWriting();
         else reject(error);
       });
+      // Conexión cerrada (la orden acabó, o Docker se reinició): no hay a quién escribir. Lo que ha pasado lo
+      // dice el código de salida.
+      stream.on('close', stopWriting);
     });
     await Promise.race([writing, expired]);
-    // Restaurar una BD grande puede tardar: por defecto, hasta 6 horas (en total, con el envío).
     const code = await Promise.race([
       exitCode(exec, Math.max(1000, deadline - Date.now())),
       expired,

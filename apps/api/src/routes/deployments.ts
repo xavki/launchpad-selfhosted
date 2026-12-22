@@ -7,6 +7,7 @@ import {
   type Deployment,
   type RollbackResponse,
 } from '@launchpad/shared';
+import { assertDatabaseNotBeingReplaced } from '../lib/deploy-guards';
 import { HttpError, parseOrThrow, uniqueViolationConstraint } from '../lib/errors';
 import { createLogStreamer, type LogStreamOptions } from '../lib/log-stream';
 import { requireAuth } from './auth';
@@ -46,6 +47,7 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
     const projectId = parseOrThrow(projectIdSchema, idParam(request.params));
     const [proj] = await app.db.select().from(project).where(eq(project.id, projectId));
     if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+    await assertDatabaseNotBeingReplaced(app.db, projectId);
 
     // El índice único parcial de la BD impide dos deploys activos del mismo proyecto, incluso con
     // dos peticiones simultáneas: la segunda inserción falla y se traduce en un 409.
@@ -145,9 +147,18 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
         'La imagen de esa versión ya se borró en la limpieza automática',
       );
     }
+    await assertDatabaseNotBeingReplaced(app.db, source.projectId);
     let created: Omit<DeploymentRow, 'log' | 'containerName'>;
+    // Cómo estaba el proyecto, para dejarlo igual si la cola no responde.
+    let before: { autoDeploy: boolean; redeployRequested: boolean };
     try {
       created = await app.db.transaction(async (tx) => {
+        const [proj] = await tx
+          .select({ autoDeploy: project.autoDeploy, redeployRequested: project.redeployRequested })
+          .from(project)
+          .where(eq(project.id, source.projectId))
+          .for('update');
+        before = proj!;
         await tx
           .update(project)
           .set({ autoDeploy: false, redeployRequested: false })
@@ -186,15 +197,19 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
     try {
       await app.deployQueue.enqueue(created.id);
     } catch (error) {
+      // El rollback no se va a hacer: ni se queda el deploy automático en pausa ni se pierde el push pendiente.
       request.log.error(error, 'no se pudo encolar el rollback');
-      await app.db
-        .update(deployment)
-        .set({
-          status: 'failed',
-          error: 'No se pudo encolar el rollback (cola no disponible)',
-          finishedAt: new Date(),
-        })
-        .where(eq(deployment.id, created.id));
+      await app.db.transaction(async (tx) => {
+        await tx
+          .update(deployment)
+          .set({
+            status: 'failed',
+            error: 'No se pudo encolar el rollback (cola no disponible)',
+            finishedAt: new Date(),
+          })
+          .where(eq(deployment.id, created.id));
+        await tx.update(project).set(before).where(eq(project.id, source.projectId));
+      });
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',

@@ -113,6 +113,13 @@
       "when": 1796824182037,
       "tag": "0015_image_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797911799750,
+      "tag": "0016_db_recovery",
+      "breakpoints": true
     }
   ]
 }

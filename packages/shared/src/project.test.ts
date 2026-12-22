@@ -9,7 +9,7 @@ import {
 
 const valid = {
   name: 'mi-app',
-  repoUrl: 'https://github.com/xavki/mi-app',
+  repoUrl: 'https://github.com/usuario/mi-app',
   subdomain: 'mi-app',
 };
 
@@ -22,7 +22,7 @@ describe('createProjectSchema', () => {
   it('acepta repos con sufijo .git y ramas con barras', () => {
     const result = createProjectSchema.safeParse({
       ...valid,
-      repoUrl: 'https://github.com/xavki/mi-app.git',
+      repoUrl: 'https://github.com/usuario/mi-app.git',
       branch: 'feature/login-v2',
     });
     expect(result.success).toBe(true);

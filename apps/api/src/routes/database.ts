@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { Redis } from 'ioredis';
 import {
@@ -34,8 +34,10 @@ import {
   type ManagedDatabaseInfo,
 } from '@launchpad/shared';
 import { encrypt, managedDbPasswordAad } from '@launchpad/shared/crypto';
+import { closeWhenSessionEnds } from '../auth/session';
 import { keyringFromEnv } from '../env';
 import { createApplyDeployment } from '../lib/apply-deployment';
+import { databaseBusy } from '../lib/database-busy';
 import { HttpError, parseOrThrow } from '../lib/errors';
 import { requireAuth } from './auth';
 import { writeEvent } from './monitoring';
@@ -77,6 +79,10 @@ export async function managedDbEnvName(db: Db | Tx, projectId: string): Promise<
   return row?.inject ? row.envName : null;
 }
 
+function noDatabase(): HttpError {
+  return new HttpError(404, 'NO_DATABASE', 'Este proyecto no tiene base de datos gestionada');
+}
+
 async function bumpRuntime(tx: Tx, projectId: string) {
   await tx
     .update(project)
@@ -85,7 +91,7 @@ async function bumpRuntime(tx: Tx, projectId: string) {
 }
 
 export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, options) => {
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
   const redis =
     options.redis ?? new Redis(app.env.REDIS_URL, { maxRetriesPerRequest: 1, lazyConnect: true });
   redis.on('error', () => {});
@@ -116,21 +122,12 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       .select()
       .from(managedDatabase)
       .where(eq(managedDatabase.projectId, id));
-    if (!row)
-      throw new HttpError(404, 'NO_DATABASE', 'Este proyecto no tiene base de datos gestionada');
+    if (!row) throw noDatabase();
     return row;
   }
 
   function assertIdle(row: ManagedDatabaseRow) {
-    if (row.status !== 'ready' || row.operation !== null) {
-      throw new HttpError(
-        409,
-        'DATABASE_BUSY',
-        row.operation
-          ? `La base de datos está ocupada (${row.operation}): espera a que termine`
-          : `La base de datos no está lista (${row.status})`,
-      );
-    }
+    if (row.status !== 'ready' || row.operation !== null) throw databaseBusy(row);
   }
 
   async function enqueue(request: FastifyRequest, data: DbJobData) {
@@ -164,6 +161,7 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       cpus: row.cpus,
       memoryMb: row.memoryMb,
       createdAt: row.createdAt.toISOString(),
+      dataLostAt: row.dataLostAt?.toISOString() ?? null,
       sample: raw ? (JSON.parse(raw) as DatabaseStatusSample) : null,
     };
   }
@@ -244,6 +242,7 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       reader.disconnect();
     };
     raw.on('close', close);
+    closeWhenSessionEnds(request, raw, close, heartbeatMs);
     openLogStreams.add(close);
 
     try {
@@ -341,13 +340,23 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
   app.post('/:id/database/retry', async (request, reply) => {
     const id = idParam(request.params);
     const row = await loadDb(id);
-    if (row.status !== 'failed')
-      throw new HttpError(409, 'NOT_FAILED', 'La base de datos no ha fallado');
-    await app.db
+    // Condicional en SQL: dos reintentos a la vez no encolan dos creaciones.
+    const [claimed] = await app.db
       .update(managedDatabase)
       .set({ status: 'creating', error: null })
-      .where(eq(managedDatabase.projectId, id));
-    await enqueue(request, { kind: 'db-create', projectId: id });
+      .where(and(eq(managedDatabase.projectId, id), eq(managedDatabase.status, 'failed')))
+      .returning({ id: managedDatabase.projectId });
+    if (!claimed) throw new HttpError(409, 'NOT_FAILED', 'La base de datos no ha fallado');
+    try {
+      await enqueue(request, { kind: 'db-create', projectId: id });
+    } catch (error) {
+      // Sin trabajo en la cola, `creating` no avanzaría: vuelve a `failed`, que se puede reintentar.
+      await app.db
+        .update(managedDatabase)
+        .set({ status: 'failed', error: row.error })
+        .where(and(eq(managedDatabase.projectId, id), eq(managedDatabase.status, 'creating')));
+      throw error;
+    }
     return reply.status(202).send({ database: await toInfo(await loadDb(id)) });
   });
 
@@ -393,22 +402,28 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       );
     }
     const row = await loadDb(id);
-    if (row.operation !== null || row.status === 'creating' || row.status === 'deleting') {
-      throw new HttpError(
-        409,
-        'DATABASE_BUSY',
-        'La base de datos está ocupada: espera a que termine',
-      );
-    }
-    await app.db
+    if (row.status === 'creating' || row.status === 'deleting') throw databaseBusy(row);
+    // Condicional en SQL: solo si sigue como se ha leído y libre. Así no coincide con otra operación que
+    // empiece a la vez (una copia, otro borrado).
+    const [claimed] = await app.db
       .update(managedDatabase)
       .set({ status: 'deleting' })
-      .where(eq(managedDatabase.projectId, id));
+      .where(
+        and(
+          eq(managedDatabase.projectId, id),
+          eq(managedDatabase.status, row.status),
+          isNull(managedDatabase.operation),
+        ),
+      )
+      .returning({ id: managedDatabase.projectId });
+    if (!claimed) throw databaseBusy(await loadDb(id));
     try {
       await app.deployQueue.enqueueDb({
         kind: 'db-delete',
         projectId: id,
         finalBackup: input.finalBackup,
+        // Si la copia final falla, el worker la deja como estaba: averiada, no «lista».
+        wasFailed: row.status === 'failed',
       });
     } catch (error) {
       request.log.error(error, 'no se pudo encolar el borrado de la BD');
@@ -430,18 +445,33 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
   app.post('/:id/database/rotate-password', async (request, reply) => {
     const id = idParam(request.params);
     const keys = requireKeys();
-    const row = await loadDb(id);
-    assertIdle(row);
+    assertIdle(await loadDb(id));
     const password = randomBytes(32).toString('base64url');
-    const apply = row.inject ? await createApplyDeployment(app.db, id) : null;
-    await app.db
-      .update(managedDatabase)
-      .set({
-        operation: 'rotate',
-        error: null,
-        appPasswordEnc: encrypt(keys.current, password, managedDbPasswordAad(id)),
-      })
-      .where(eq(managedDatabase.projectId, id));
+    // Reservar la BD, guardar la contraseña nueva y crear el deploy que la aplica: todo o nada, y una sola
+    // petición a la vez. Se bloquea primero el proyecto y después su BD, el mismo orden que al crearla o
+    // cambiar su inyección: con órdenes distintos, dos peticiones podrían esperarse la una a la otra.
+    const { previousPasswordEnc, apply } = await app.db.transaction(async (tx) => {
+      await tx.select({ id: project.id }).from(project).where(eq(project.id, id)).for('update');
+      const [row] = await tx
+        .select()
+        .from(managedDatabase)
+        .where(eq(managedDatabase.projectId, id))
+        .for('update');
+      if (!row) throw noDatabase();
+      assertIdle(row);
+      await tx
+        .update(managedDatabase)
+        .set({
+          operation: 'rotate',
+          error: null,
+          appPasswordEnc: encrypt(keys.current, password, managedDbPasswordAad(id)),
+        })
+        .where(eq(managedDatabase.projectId, id));
+      return {
+        previousPasswordEnc: row.appPasswordEnc,
+        apply: row.inject ? await createApplyDeployment(tx, id) : null,
+      };
+    });
     try {
       await app.deployQueue.enqueueDb({
         kind: 'db-rotate',
@@ -453,7 +483,7 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       request.log.error(error, 'no se pudo encolar la rotación de la contraseña');
       await app.db
         .update(managedDatabase)
-        .set({ operation: null, appPasswordEnc: row.appPasswordEnc })
+        .set({ operation: null, appPasswordEnc: previousPasswordEnc })
         .where(eq(managedDatabase.projectId, id));
       if (apply) {
         await app.db

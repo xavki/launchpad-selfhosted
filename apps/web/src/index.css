@@ -3,8 +3,13 @@
 /* Modo oscuro por clase: <html class="dark">. El tema se elige en index.html y en ThemeToggle. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Tokens de color de shadcn/ui (paleta zinc). */
+/*
+  Tokens de color de shadcn/ui (paleta zinc). Se apartan del original --muted-foreground (claro), --input y
+  --ring: con los suyos no se llegaba al contraste mínimo de WCAG AA (4,5 en texto; 3 en bordes y foco).
+  color-scheme hace que las listas, casillas y barras de desplazamiento del navegador sigan el tema.
+*/
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
@@ -17,16 +22,17 @@
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
+  --muted-foreground: oklch(0.53 0.016 285.938);
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.705 0.015 286.067);
+  --input: oklch(0.64 0.01 286);
+  --ring: oklch(0.552 0.016 285.938);
 }
 
 .dark {
+  color-scheme: dark;
   --background: oklch(0.141 0.005 285.823);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.21 0.006 285.885);
@@ -43,7 +49,7 @@
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --input: oklch(1 0 0 / 35%);
   --ring: oklch(0.552 0.016 285.938);
 }
 
@@ -74,7 +80,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground antialiased;

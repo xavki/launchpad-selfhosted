@@ -13,8 +13,8 @@ import type { Detection, PackageManager } from './detect';
 export const NODE_IMAGE = 'node:24-alpine';
 export const CADDY_IMAGE = 'caddy:2-alpine';
 
-// .dockerignore por defecto, solo si el repo no trae el suyo. Se escribe junto al Dockerfile
-// generado como "<Dockerfile>.dockerignore", que BuildKit usa en lugar del del contexto.
+// .dockerignore de los Dockerfile generados. Se escribe al lado, como "<Dockerfile>.dockerignore", que BuildKit
+// usa en lugar del que haya en el contexto. Este es el de un repo que no trae el suyo.
 export const DEFAULT_DOCKERIGNORE = [
   '.git',
   'node_modules',
@@ -22,6 +22,12 @@ export const DEFAULT_DOCKERIGNORE = [
   '.env.*',
   'npm-debug.log*',
 ].join('\n');
+
+// El de un repo que trae el suyo: sus reglas, y además el .git fuera siempre. En un sitio estático se publicaría con
+// el resto de ficheros, y con él todo el historial.
+export function dockerignoreFor(own: string | null): string {
+  return own === null ? DEFAULT_DOCKERIGNORE : `${own}\n.git\n`;
+}
 
 function installCommand(pm: PackageManager, hasLockfile: boolean, yarnBerry: boolean): string {
   if (pm === 'pnpm') return 'pnpm install --frozen-lockfile';

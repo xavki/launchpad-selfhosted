@@ -2,6 +2,7 @@ dist
 coverage
 pnpm-lock.yaml
 packages/db/drizzle/meta
+claude.md
 
 # Generadas por infra/caddy/generate-templates.mjs (un test comprueba que están al día).
 infra/caddy/templates/

@@ -16,7 +16,7 @@ let cookie: string;
 
 const validProject = {
   name: 'mi-app',
-  repoUrl: 'https://github.com/xavki/mi-app',
+  repoUrl: 'https://github.com/usuario/mi-app',
   subdomain: 'mi-app',
 };
 

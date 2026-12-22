@@ -8,7 +8,6 @@ import {
   type ProjectRow,
 } from '@launchpad/db';
 import {
-  ACTIVE_DEPLOYMENT_STATUSES,
   confirmDeleteSchema,
   createProjectSchema,
   isReservedSubdomain,
@@ -24,6 +23,7 @@ import {
 import { encrypt, repoTokenAad, webhookSecretAad } from '@launchpad/shared/crypto';
 import { generateWebhookSecret } from '../webhooks/signature';
 import type { Env } from '../env';
+import { assertDatabaseNotBeingReplaced, hasActiveDeployment } from '../lib/deploy-guards';
 import { HttpError, parseOrThrow, uniqueViolationConstraint } from '../lib/errors';
 import { assertNotExternalRoute, lockSubdomains } from '../lib/subdomains';
 import { requireAuth } from './auth';
@@ -94,7 +94,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   // el cuerpo: sin sesión siempre es 401 y no se revela nada sobre la validación.
   app.addHook('onRequest', requireAuth);
 
-  // Además de la lista fija (Zod + CHECK en la BD), los reservados por entorno (n8n, nebula...).
+  // Además de la lista fija (Zod + CHECK en la BD), los reservados por entorno (n8n, grafana...).
   function assertNotReserved(subdomain: string | undefined) {
     if (subdomain && isReservedSubdomain(subdomain, app.env.RESERVED_SUBDOMAINS)) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Datos inválidos', [
@@ -133,20 +133,6 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
 
   async function runtimeOf(id: string): Promise<RuntimeState> {
     return (await runtimes([id])).get(id) ?? { runtime: 'none', runningConfigVersion: null };
-  }
-
-  async function hasActiveDeployment(id: string): Promise<boolean> {
-    const [row] = await app.db
-      .select({ id: deployment.id })
-      .from(deployment)
-      .where(
-        and(
-          eq(deployment.projectId, id),
-          inArray(deployment.status, [...ACTIVE_DEPLOYMENT_STATUSES]),
-        ),
-      )
-      .limit(1);
-    return row !== undefined;
   }
 
   async function enqueue(request: FastifyRequest, kind: ProjectOperation, id: string) {
@@ -295,24 +281,29 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       }
     }
     // Con un deploy a medias, el worker podría crear un contenedor después de la limpieza.
-    if (await hasActiveDeployment(id)) {
+    if (await hasActiveDeployment(app.db, id)) {
       throw new HttpError(
         409,
         'DEPLOY_IN_PROGRESS',
         'Hay un deploy en curso: espera a que termine para borrar',
       );
     }
+    // Primero se encola la limpieza (el worker retira ruta, contenedores, red y BD) y después se borra la
+    // fila. Al revés, con la cola caída el proyecto desaparecería del panel sin que nadie hiciera su copia
+    // final ni retirara sus recursos. Una limpieza de más es inofensiva: el worker no toca un proyecto que
+    // siga en la BD.
+    try {
+      if (finalBackup === null) await app.deployQueue.enqueueOperation('cleanup', id);
+      else await app.deployQueue.enqueueCleanup(id, { finalBackup, projectName: row.name });
+    } catch (error) {
+      request.log.error(error, 'no se pudo encolar la limpieza del proyecto');
+      throw new HttpError(
+        503,
+        'QUEUE_UNAVAILABLE',
+        'La cola no está disponible y no se ha borrado nada. Reintenta en un momento.',
+      );
+    }
     await app.db.delete(project).where(eq(project.id, id));
-    // El worker retira ruta, contenedores y red (no borra nada de un proyecto que siga en la BD).
-    // Si la cola falla, el proyecto ya está borrado: sus recursos quedan como huérfanos, que el
-    // worker detecta y avisa en su log (ver docs/architecture.md).
-    const cleanup =
-      finalBackup === null
-        ? app.deployQueue.enqueueOperation('cleanup', id)
-        : app.deployQueue.enqueueCleanup(id, { finalBackup, projectName: row.name });
-    await cleanup.catch((error: unknown) => {
-      request.log.error(error, 'no se pudo encolar la limpieza del proyecto borrado');
-    });
     return reply.status(204).send();
   });
 
@@ -343,13 +334,14 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         'El proyecto no tiene ninguna versión que arrancar',
       );
     }
-    if (await hasActiveDeployment(id)) {
+    if (await hasActiveDeployment(app.db, id)) {
       throw new HttpError(
         409,
         'DEPLOY_IN_PROGRESS',
         'Ya hay un deploy en curso para este proyecto',
       );
     }
+    await assertDatabaseNotBeingReplaced(app.db, id);
     await enqueue(request, 'start', id);
     return reply.status(202).send({ status: 'starting' });
   });

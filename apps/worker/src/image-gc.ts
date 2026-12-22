@@ -1,6 +1,6 @@
 import type Docker from 'dockerode';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { deployment, type Db } from '@launchpad/db';
+import { deployment, describeError, type Db } from '@launchpad/db';
 import { releaseImageTagFor, type DeploymentStatus } from '@launchpad/shared';
 import { runCommand } from './run-command';
 
@@ -180,5 +180,5 @@ export async function cleanupImages(deps: ImageGcDeps): Promise<ImageGcResult> {
 
 function errorText(error: unknown): string {
   const status = (error as { statusCode?: number }).statusCode;
-  return status ? `HTTP ${status}` : String(error);
+  return status ? `HTTP ${status}` : describeError(error);
 }

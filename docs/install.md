@@ -1,159 +1,224 @@
-# Instalar Launchpad en tu servidor
+# Instalar Launchpad
 
-Guía general para instalar Launchpad en un servidor Linux propio. Sale de la instalación real del autor (una VM
-ARM64 de Oracle que comparte servidor con otros servicios) y se ha probado desde cero en un entorno limpio (ver
-[qué se ha verificado](#qué-se-ha-verificado-de-esta-guía)).
+Al terminar tendrás el panel en `https://launchpad.example.com`, una app publicada en `https://prueba.example.com` y,
+si quieres, un despliegue con cada `git push`.
 
-> **Antes de empezar.** Launchpad es para **uso personal**: un solo administrador que despliega **sus propios
-> repositorios de confianza**. Ejecuta el código de esos repos (su Dockerfile o su `npm run build`) en tu
-> servidor, con el aislamiento de Docker (no el de una máquina virtual). No lo uses para desplegar código de
-> terceros ni lo abras a otros usuarios. Ver [Limitaciones](#limitaciones).
+¿Solo quieres verlo funcionar? Salta a la [prueba local sin dominio](#prueba-local-sin-dominio).
 
-En los ejemplos, `example.com` es tu dominio y `/opt/launchpad` la carpeta de instalación: cámbialos por los tuyos.
+> **Para quién es.** Para una sola persona que despliega **sus propios repositorios**. Launchpad ejecuta el código de esos
+> repos en tu servidor con el aislamiento de Docker, que no es el de una máquina virtual. No despliegues código de
+> terceros ni des acceso a otras personas. Más en [Seguridad](security.md) y en las
+> [limitaciones conocidas](../README.md#limitaciones-conocidas).
+
+En los ejemplos, `example.com` es tu dominio y `10.0.0.10` la IP pública de tu servidor. El panel y las guías están solo
+en español.
 
 ## 1. Requisitos
 
-| Requisito     | Detalle                                                                                                                                                                                                                                                                                                                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sistema       | Linux con Docker. En producción, Ubuntu (ARM64); la prueba desde cero se hizo en el Docker oficial «dind» (Alpine, x86_64, Docker 29.10). El worker lee `/proc` del host: **no** sirve Docker Desktop (Windows/macOS) para producción.                                                                                                                                                  |
-| Arquitectura  | `x86_64` (amd64) o `aarch64` (arm64). Todas las imágenes son multi-arch; el CI construye y prueba en las dos.                                                                                                                                                                                                                                                                           |
-| Docker        | Docker Engine **28.0 o posterior** (las redes de las BD gestionadas usan `gateway_mode_ipv4=isolated`), con los plugins **Compose v2** y **Buildx**. Comprueba: `docker version`, `docker compose version`, `docker buildx version`.                                                                                                                                                    |
-| Recursos      | Launchpad en reposo (Caddy, API, worker, panel, Postgres y Redis) usa unos 300 MB de RAM (medido en la prueba desde cero). Súmale tus apps (512 MB y 0,5 CPU por app por defecto) y los builds, que son los que más memoria piden. Disco: 1,3 GB de imágenes de Launchpad y unos 4 GB de caché de build tras construirlas (medido; se libera con `docker builder prune`), más tus apps. |
-| Dominio y DNS | Un dominio cuya zona DNS esté en **Cloudflare** (plan gratuito válido). El certificado comodín `*.example.com` se pide por DNS-01 y Cloudflare es el único proveedor DNS incluido en la imagen de Caddy. Sin dominio, solo la [prueba local en HTTP](#prueba-local-sin-dominio).                                                                                                        |
-| Puertos       | Entrante: solo el HTTPS de Caddy (443 por defecto, configurable) y tu SSH. **Nunca** abras 2019 (Admin API de Caddy), 4000 (API), 5432 (Postgres) ni 6379 (Redis): ninguno se publica en el host. El 80 no se usa.                                                                                                                                                                      |
-| Redes libres  | Launchpad usa nombres y rangos fijos: proyecto Compose `launchpad`, contenedor `launchpad-caddy`, redes `lp-control` (10.201.0.0/24) y `lp-data`, y los rangos 10.202.0.0/16 (apps), 10.203.0.0/16 (BD gestionadas) y 10.204.0.0/16 (rutas externas). No pueden solaparse con redes existentes. **Una instalación por servidor.**                                                       |
-| Permisos      | Un usuario con acceso a Docker (grupo `docker` o `sudo`) y `sudo` para la carpeta de `/var/lib/launchpad` y el firewall.                                                                                                                                                                                                                                                                |
+| Qué              | Detalle                                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Servidor         | Linux `x86_64` o `arm64`, con acceso por SSH. Docker Desktop (Windows, macOS) no sirve para producción.                                                                       |
+| Memoria y disco  | Orientativo, no medido: 2 GB de RAM (mejor 4 GB) y 20 GB de disco libres. Debajo de esta tabla está de dónde sale.                                                            |
+| Docker           | Docker Engine **28 o posterior**, con Compose **2.33.1 o posterior** y Buildx. [Cómo instalarlo](https://docs.docker.com/engine/install/).                                    |
+| Usuario          | Con `sudo` y en el grupo `docker` ([cómo](https://docs.docker.com/engine/install/linux-postinstall/)).                                                                        |
+| Dominio          | Con su zona DNS en **Cloudflare** (vale el plan gratuito). Es el único proveedor incluido: el certificado de todos los subdominios se pide a través del DNS.                  |
+| Puertos          | En el firewall de tu proveedor, abiertos el **443 (TCP)** y tu SSH. El 80 no se usa. Launchpad no publica nada más: no abras el 2019, el 4000, el 5432 ni el 6379.            |
+| Redes libres     | `10.201.0.0/24` (Launchpad), `10.202.0.0/16` (apps), `10.203.0.0/16` (bases de datos) y `10.204.0.0/16` (rutas externas). No pueden solaparse con otras redes del servidor.   |
+| Una por servidor | Los nombres de contenedores, redes y volúmenes son fijos: no caben dos Launchpad en la misma máquina. Sí puede convivir con otros servicios, si le dejan libre el puerto 443. |
 
-Comprueba los rangos de red antes de seguir (solo lectura):
+**Memoria y disco.** Launchpad en reposo usa unos 250 MB de RAM. Cada app puede usar hasta 512 MB (se cambia), igual que
+cada base de datos. Los builds son lo que más pide y no tienen tope. En disco, sus imágenes ocupan 1,2 GB y su caché de
+build unos 5 GB; suma las imágenes de tus apps y las copias de sus bases de datos.
+
+Compruébalo en el servidor:
+
+```bash
+docker version --format '{{.Server.Version}}'    # 28 o más
+docker compose version --short                   # 2.33.1 o más
+docker buildx version                            # responde con una versión
+sudo ss -ltnH 'sport = :443'                     # no imprime nada: el puerto está libre
+command -v git curl openssl                      # tres rutas; si falta alguno, instálalo
+```
+
+Y que ninguna red existente choque con las de la tabla:
 
 ```bash
 docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
 ip -4 route
 ```
 
-## 2. Descargar
+¿Puerto o redes ocupados? Se pueden cambiar: mira [Configuración](configuration.md).
+
+## 2. DNS y token de Cloudflare
+
+**Registros.** En la zona de tu dominio, crea dos registros con el proxy desactivado (_DNS only_, nube gris):
+
+| Tipo | Nombre      | Contenido   | Proxy    |
+| ---- | ----------- | ----------- | -------- |
+| A    | `launchpad` | `10.0.0.10` | DNS only |
+| A    | `*`         | `10.0.0.10` | DNS only |
+
+- Los registros que ya tengas (`www`, `blog`…) mandan sobre el comodín y no cambian.
+- No crees registros `AAAA`: Launchpad solo escucha en IPv4.
+- Con el proxy activado (nube naranja), los visitantes reciben el certificado de Cloudflare y no el de tu servidor. No
+  está probado.
+
+Comprobación:
 
 ```bash
-sudo mkdir -p /opt/launchpad && sudo chown "$USER" /opt/launchpad
-git clone https://github.com/xavki/launchpad.git /opt/launchpad
+nslookup launchpad.example.com 1.1.1.1
+nslookup loquesea.example.com 1.1.1.1
+```
+
+Deberías ver la IP de tu servidor en las dos respuestas.
+
+**Token.** En Cloudflare, abre [API Tokens](https://dash.cloudflare.com/profile/api-tokens) → _Create Token_ → plantilla
+_Edit zone DNS_, y en _Zone Resources_ elige **solo tu zona**. Cópialo ahora: no se vuelve a mostrar.
+
+> **Cuidado con la caducidad.** El mismo token se usa cada vez que se renueva el certificado. Si caduca, el panel y todas
+> las apps acabarán sin HTTPS, y nada avisa antes. No le pongas fecha, o apúntate un recordatorio para cambiarlo.
+
+## 3. Descargar y configurar
+
+```bash
+sudo mkdir -p /opt/launchpad /var/lib/launchpad/diskprobe && sudo chown "$USER" /opt/launchpad
+git clone --branch v1.0.0 https://github.com/xavki/launchpad-selfhosted.git /opt/launchpad
 cd /opt/launchpad
+alias lp='docker compose -f docker-compose.prod.yml'
+install -m 600 .env.production.example .env
 ```
 
-## 3. Secretos y `.env`
+Git avisa de «detached HEAD»: es normal al descargar una versión concreta.
 
-Genera los secretos (cada orden imprime un valor nuevo; cópialo en el `.env`, no lo pegues en ningún otro sitio):
+`lp` es un atajo que usan todas estas guías. Solo dura lo que dure la sesión: si abres otra terminal, repite el
+`cd /opt/launchpad` y el `alias`.
+
+Genera dos secretos. Cada orden imprime uno:
 
 ```bash
-openssl rand -hex 24       # POSTGRES_PASSWORD (hex: sin / + = que romperían la DATABASE_URL)
-openssl rand -base64 32    # MASTER_KEY (32 bytes en base64)
+openssl rand -hex 24       # para POSTGRES_PASSWORD
+openssl rand -base64 32    # para MASTER_KEY
 ```
 
-> **Guarda la `MASTER_KEY` fuera del servidor** (gestor de contraseñas). Cifra los secretos de los webhooks, las
-> variables de entorno, los tokens de repos privados y las contraseñas de las BD gestionadas. Sin ella no se
-> pueden descifrar, ni siquiera restaurando una copia de la BD.
+> **Guarda la `MASTER_KEY` fuera del servidor**, en tu gestor de contraseñas. Cifra las variables de tus apps, los tokens
+> de GitHub, los secretos de los webhooks y las contraseñas de las bases de datos. Sin ella no se recupera nada de eso,
+> ni siquiera con una copia de seguridad.
 
-Token de Cloudflare: _My Profile → API Tokens → Create Token → Edit zone DNS_, con permiso **Zone → DNS → Edit**
-limitado a **tu zona** (nada más).
+Rellena los seis valores con `nano .env`:
 
-Crea el `.env` con permisos restringidos y edítalo (no lo muestres en la terminal con `cat`, `env` ni
-`docker compose config`):
+| Variable               | Qué poner                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `LP_BASE_DOMAIN`       | Tu dominio, sin `https://` ni `www`.                                          |
+| `LP_TLS_MODE`          | Déjalo en `staging`: primero un certificado de pruebas.                       |
+| `LP_ACME_EMAIL`        | Tu correo, para la cuenta de Let's Encrypt.                                   |
+| `CLOUDFLARE_API_TOKEN` | El token del paso 2.                                                          |
+| `POSTGRES_PASSWORD`    | El primer secreto. Solo letras y números: la contraseña va dentro de una URL. |
+| `MASTER_KEY`           | El segundo secreto, completo (acaba en `=`).                                  |
+
+Comprueba el fichero sin mostrar sus valores:
 
 ```bash
-cd /opt/launchpad
-touch .env && chmod 600 .env
-nano .env
+ls -l .env                                     # -rw------- : solo lo lee tu usuario
+grep -cE '^[A-Z_]+=.*(<|example\.com)' .env    # 0 : no queda ningún hueco
 ```
 
-```dotenv
-# Caddy y certificados (empieza en staging; ver el paso 7)
-LP_TLS_MODE=staging
-LP_BASE_DOMAIN=example.com
-LP_ACME_EMAIL=tu-correo@example.com
-LP_HTTPS_PORT=443
-# LP_HTTPS_BIND=0.0.0.0     # una IP concreta si otro proceso ocupa ya 0.0.0.0:443 (p. ej. Tailscale)
-CLOUDFLARE_API_TOKEN=<token de Cloudflare>
+No enseñes el `.env` en pantalla ni lo pegues en ningún sitio. Ojo: `docker compose config` también imprime sus valores.
 
-# Postgres propio de Launchpad (la misma contraseña en las dos líneas)
-POSTGRES_PASSWORD=<openssl rand -hex 24>
-DATABASE_URL=postgres://launchpad:<la misma contraseña>@postgres:5432/launchpad
-REDIS_URL=redis://redis:6379
+Todo lo demás es opcional y está en [Configuración](configuration.md).
 
-# API y worker
-WEB_ORIGIN=https://launchpad.example.com
-PUBLIC_BASE_URL=https://example.com
-BASE_DOMAIN=example.com
-CADDY_ADMIN_URL=http://10.201.0.2:2019
-CADDY_CONTAINER=launchpad-caddy
-MASTER_KEY=<openssl rand -base64 32>
-PANEL_URL=https://launchpad.example.com
-# Subdominios que ya usan otros servicios de tu dominio (ningún proyecto podrá pedirlos):
-# RESERVED_SUBDOMAINS=www,blog
-```
+## 4. Construir y arrancar
 
-- El panel vive siempre en `launchpad.<BASE_DOMAIN>` y cada app en `<subdominio>.<BASE_DOMAIN>`.
-- Si usas otro puerto que el 443, añádelo a `WEB_ORIGIN`, `PUBLIC_BASE_URL` y `PANEL_URL`
-  (`https://launchpad.example.com:8443`).
-- Todas las variables opcionales (límites de CPU/RAM, limpieza de imágenes, alertas...) están explicadas en
-  [`.env.example`](../.env.example).
-
-Comprobaciones que **no** muestran valores:
+**Construye las imágenes.** La primera vez tarda varios minutos:
 
 ```bash
-ls -l .env                         # -rw------- (solo tu usuario)
-grep -c '<' .env                   # 0: no queda ningún hueco sin rellenar
-grep -oE '^[A-Z_]+=' .env | sort   # solo los nombres
+lp build
 ```
 
-## 4. DNS en Cloudflare
+Si el servidor tiene poca memoria, constrúyelas de una en una:
+`for s in caddy api worker web; do lp build "$s"; done`.
 
-En la zona de tu dominio, dos registros hacia la IP pública del servidor, con el proxy **desactivado** (_DNS only_,
-nube gris): con el proxy de Cloudflare, los visitantes recibirían su certificado en vez del de Caddy.
+Comprobación: `docker image ls --filter reference='launchpad-*'` enseña `launchpad-caddy`, `launchpad-api`,
+`launchpad-worker` y `launchpad-web`, con la etiqueta `prod`.
 
-| Tipo | Nombre      | Contenido         | Proxy    |
-| ---- | ----------- | ----------------- | -------- |
-| A    | `launchpad` | IP de tu servidor | DNS only |
-| A    | `*`         | IP de tu servidor | DNS only |
-
-Los registros que ya tengas (`www`, `blog`...) tienen prioridad sobre el comodín y no cambian. Comprobación:
-`nslookup launchpad.example.com 1.1.1.1` y `nslookup cualquiera.example.com 1.1.1.1` devuelven tu IP.
-
-## 5. Construir, base de datos y migraciones
+**Prepara la base de datos:**
 
 ```bash
-cd /opt/launchpad
-sudo mkdir -p /var/lib/launchpad/diskprobe      # el worker mide el disco del host con esta carpeta vacía
-docker compose -f docker-compose.prod.yml build  # api, worker, web y caddy (varios minutos la primera vez)
-docker compose -f docker-compose.prod.yml up -d postgres redis
-docker compose -f docker-compose.prod.yml run --rm api node db/dist/migrate.mjs   # «Migraciones aplicadas»
+lp up -d --wait postgres redis
+lp run --rm api node db/dist/migrate.mjs
 ```
+
+Deberías ver `Migraciones aplicadas`.
+
+**Crea tu usuario.** Pregunta un nombre y una contraseña de 12 caracteres o más, que no se ve al escribirla:
+
+```bash
+lp run --rm api node dist/scripts/create-admin.mjs
+```
+
+Deberías ver `Administrador "…" creado.`
+
+<details>
+<summary>Si no te deja escribir la contraseña (sin terminal interactiva)</summary>
+
+Pásala por una variable, sin que quede en el historial:
+
+```bash
+read -rs ADMIN_PASSWORD && export ADMIN_PASSWORD    # escríbela y pulsa Intro
+lp run --rm -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD api node dist/scripts/create-admin.mjs
+unset ADMIN_PASSWORD
+```
+
+</details>
+
+**Arranca todo:**
+
+```bash
+lp up -d --wait
+lp ps
+```
+
+Deberías ver seis contenedores en marcha: `postgres`, `redis`, `caddy`, `web`, `api` y `worker`. Todos salen como
+`healthy` menos el `worker`, que no tiene comprobación propia.
+
+## 5. Comprobar el certificado de pruebas
+
+Let's Encrypt limita los certificados reales (cinco iguales por semana). Por eso se empieza con uno de pruebas: si algo
+falla, no gastas ninguno.
+
+Mira cómo lo pide Caddy, el servidor web de Launchpad (`Ctrl+C` para salir):
+
+```bash
+docker logs -f launchpad-caddy 2>&1 | grep -Ei 'obtain|certificate|error'
+```
+
+Espera hasta ver `certificate obtained successfully`. Puede tardar varios minutos, lo que tarda Cloudflare en publicar el
+registro de comprobación. Si no llega, mira [El certificado no se emite](troubleshooting.md#el-certificado-no-se-emite).
+
+Después, en el propio servidor:
+
+```bash
+echo | openssl s_client -connect 127.0.0.1:443 -servername launchpad.example.com 2>/dev/null \
+  | openssl x509 -noout -subject -issuer
+curl -sk --resolve launchpad.example.com:443:127.0.0.1 https://launchpad.example.com/api/health
+```
+
+Deberías ver `*.example.com`, un emisor con `(STAGING)` y `{"status":"ok"}`.
 
 ## 6. Firewall
 
-Reglas que aíslan las apps desplegadas del propio servidor. Script: [`infra/host/launchpad-iptables.sh`](../infra/host/launchpad-iptables.sh)
-(necesita `root`; es idempotente y solo quita sus propias reglas).
-
-| Cadena        | Regla                                         | Para qué                                                                    |
-| ------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
-| `INPUT`       | `-i lp-+ -j DROP`                             | Las apps no llegan a servicios del host (SSH, Docker...).                   |
-| `INPUT`       | `-i ld-+ -j DROP`                             | Tampoco por la red de su BD gestionada.                                     |
-| `DOCKER-USER` | `-i lp-+ -d 169.254.0.0/16 -j DROP`           | Las apps no llegan a los metadatos de la nube.                              |
-| `DOCKER-USER` | `-i lp-+ -d 10.201.0.0/24 -j DROP`            | Las apps no llegan a la red de control (Admin API de Caddy).                |
-| `DOCKER-USER` | `-i lp-+ -m conntrack --ctstate DNAT -j DROP` | **Opcional** (`LP_BLOCK_DNAT=1`): puertos publicados de otros contenedores. |
-| `INPUT`       | `-p tcp --dport 443 ... -j ACCEPT`            | Solo si `INPUT` acaba en `REJECT`/`DROP` (algunas imágenes cloud).          |
-
-**Alcance.** Las cuatro primeras solo afectan al tráfico que entra por las interfaces `lp-*` y `ld-*`, que crea el
-worker para las apps y sus BD. No cambian el tráfico de tus otros contenedores ni el de tu SSH. La regla DNAT
-también corta las llamadas de una app a otra app por su dominio público, por eso va desactivada por defecto.
-La del puerto no hace falta en la mayoría de servidores (Docker reenvía los puertos publicados por `FORWARD`).
-El firewall de tu proveedor (Security Group, Security List...) debe permitir el puerto HTTPS.
+Estas reglas impiden que una app desplegada llegue a los servicios de tu propio servidor. Ponlas **antes** de desplegar
+nada.
 
 ```bash
-sudo LP_PORT=443 sh infra/host/launchpad-iptables.sh add
+sudo sh infra/host/launchpad-iptables.sh add
 sudo sh infra/host/launchpad-iptables.sh status
 ```
 
-**Que sobrevivan a un reinicio.** Las reglas de iptables se pierden al reiniciar el servidor (comprobado en la prueba
-desde cero): instálalas como servicio systemd que se ejecute después de Docker:
+Deberías ver cinco reglas, o seis si hizo falta abrir el puerto. El mensaje `INPUT no rechaza nada (…): no hace falta
+abrir el 443` es normal.
+
+**Que sobrevivan a un reinicio.** Las reglas se pierden al reiniciar el servidor. Este servicio las vuelve a poner después
+de arrancar Docker:
 
 ```bash
 sudo install -m 750 -o root -g root infra/host/launchpad-iptables.sh /usr/local/sbin/launchpad-iptables.sh
@@ -173,182 +238,246 @@ ExecStart=/usr/local/sbin/launchpad-iptables.sh add
 WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload && sudo systemctl enable --now launchpad-iptables.service
+systemctl is-active launchpad-iptables.service    # active
 ```
 
-**Vuelta atrás:** `sudo LP_PORT=443 sh infra/host/launchpad-iptables.sh remove` y, si instalaste el servicio,
-`sudo systemctl disable --now launchpad-iptables.service`.
-
-Comprobar el aislamiento real desde una red de app (crea contenedores de prueba propios y los borra; no cambia
-reglas): `sudo sh infra/vm/phase8-isolation-check.sh`. Con la regla DNAT desactivada da **1 fallo esperado**
-(`falta: ... --ctstate DNAT -j DROP`).
-
-## 7. Arrancar y comprobar HTTPS
-
-Con `LP_TLS_MODE=staging` (certificado de **pruebas** de Let's Encrypt, para no gastar sus límites si algo falla):
+**Comprueba el aislamiento de verdad**, desde un contenedor como el de una app. Crea contenedores y redes de prueba y los
+borra al terminar; no cambia ninguna regla:
 
 ```bash
-docker compose -f docker-compose.prod.yml up -d
-docker compose -f docker-compose.prod.yml ps
-docker logs -f launchpad-caddy 2>&1 | grep -Ei 'obtain|certificate|error'   # Ctrl+C para salir
+sudo sh infra/host/isolation-check.sh
 ```
 
-Espera a `certificate obtained successfully` para `*.example.com` (la propagación del TXT puede tardar varios
-minutos). Comprobación en el servidor:
+Deberías ver al final `0 fallos`. Las líneas `INFO` son avisos: léelas, pero no son errores.
+
+### Qué hace cada regla
+
+`lp-+` son todas las redes de las apps, `ld-+` las de sus bases de datos y `docker0` la que usan los builds.
+
+| Cadena        | Regla                                                     | Para qué                                                                                                   |
+| ------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `INPUT`       | `-i lp-+ -j DROP`                                         | Las apps no llegan a los servicios del servidor (SSH, Docker…).                                            |
+| `INPUT`       | `-i ld-+ -j DROP`                                         | Tampoco por la red de su base de datos.                                                                    |
+| `DOCKER-USER` | `-i lp-+ -d 169.254.0.0/16 -j DROP`                       | Las apps no llegan a los metadatos de la nube, que pueden dar credenciales del servidor.                   |
+| `DOCKER-USER` | `-i lp-+ -d 10.201.0.0/24 -j DROP`                        | Las apps no llegan a la red interna de Launchpad, donde Caddy tiene su API de administración.              |
+| `DOCKER-USER` | `-i docker0 -d 169.254.169.254 -p tcp --dport 80 -j DROP` | Los builds no llegan a los metadatos de la nube. Afecta a cualquier contenedor en la red por defecto.      |
+| `DOCKER-USER` | `-i lp-+ -m conntrack --ctstate DNAT -j DROP`             | **Opcional** (`LP_BLOCK_DNAT=1`). Las apps no llegan a los puertos que publiquen otros contenedores.       |
+| `INPUT`       | `-p tcp --dport 443 -j ACCEPT`                            | Solo se añade si `INPUT` acaba rechazando el tráfico, como en las imágenes de algunos proveedores de nube. |
+
+No cambian el tráfico de tus otros contenedores ni el de tu SSH. El script es idempotente (puedes repetirlo) y `remove`
+quita solo sus reglas.
+
+- **¿Activo la opcional?** Sí, si en el servidor hay otros contenedores con puertos publicados (una base de datos, un
+  panel) y tus apps no tienen que hablar con ellos. Usa `sudo LP_BLOCK_DNAT=1 sh infra/host/launchpad-iptables.sh add` y
+  añade `Environment=LP_BLOCK_DNAT=1` al servicio.
+- **¿Usas otro puerto?** Pon `LP_PORT` en todas las órdenes, también en `remove`:
+  `sudo LP_PORT=8443 sh infra/host/launchpad-iptables.sh add`.
+
+### Qué no cubren
+
+- **Los segundos del arranque.** Las reglas se ponen después de Docker: al reiniciar el servidor, las apps pueden estar un
+  momento en marcha sin ellas.
+- **Nadie avisa si faltan.** Ni el panel ni el worker lo miran. Después de reiniciar o actualizar Docker, o de tocar otro
+  firewall, ejecuta `status`; si falta alguna, `sudo systemctl restart launchpad-iptables.service`.
+- **Puertos publicados por otros contenedores.** Sin la regla opcional, una app llega, por ejemplo, a un Postgres ajeno
+  publicado en `0.0.0.0:5432`. Publícalos en `127.0.0.1` o activa la regla.
+- **Llamadas de una app a otra por su dominio público: no cuentes con ellas.** Si la IP pública está en la propia interfaz
+  del servidor, como en muchos VPS, la regla de `10.201.0.0/24` ya las corta, con la opcional o sin ella. Si tu proveedor
+  traduce la IP pública a una privada, el paquete sale y vuelve por fuera, y no se corta. Esto sale de analizar las
+  reglas, no de una prueba en los dos casos.
+- **La red privada del servidor.** Las apps pueden llegar a otras máquinas de esa red.
+- **IPv6.** Las redes de las apps son solo IPv4. Si activas IPv6 en Docker, estas reglas no lo cubren.
+- **`firewalld` (Fedora, RHEL y derivados).** Sin probar. Al recargarlo pueden perderse las reglas: comprueba `status`.
+- **El modo `nftables` de Docker.** Es opcional y experimental desde Docker 29. No tiene la cadena `DOCKER-USER`, así que
+  el script se detiene con `falta la cadena DOCKER-USER`. Usa el modo por defecto, `iptables`.
+
+## 7. Pasar al certificado real
 
 ```bash
-echo | openssl s_client -connect 127.0.0.1:443 -servername launchpad.example.com 2>/dev/null \
-  | openssl x509 -noout -subject -issuer       # CN=*.example.com, emisor con «(STAGING)»
-curl -sk --resolve launchpad.example.com:443:127.0.0.1 https://launchpad.example.com/api/health   # {"status":"ok"}
+sed -i 's/^LP_TLS_MODE=.*/LP_TLS_MODE=production/' .env
+lp up -d caddy
+docker logs -f launchpad-caddy 2>&1 | grep -Ei 'obtain|certificate|error'
 ```
 
-Después cambia a producción: en el `.env`, `LP_TLS_MODE=production`, y
+Espera otra vez a `certificate obtained successfully`. Después, **desde tu ordenador**:
 
 ```bash
-docker compose -f docker-compose.prod.yml up -d caddy
-curl -s -o /dev/null -w '%{http_code}\n' https://launchpad.example.com/api/health   # 200, desde fuera
+curl -s -o /dev/null -w '%{http_code}\n' https://launchpad.example.com/api/health
 ```
 
-## 8. Administrador
+Deberías ver `200`. Abre `https://launchpad.example.com`: aparece la pantalla de acceso, sin avisos del navegador. Entra
+con tu usuario.
 
-Contraseña de al menos 12 caracteres. Se lee sin eco y se pasa por variable al contenedor (no queda en el
-historial ni en los argumentos del proceso):
+¿Funciona en el servidor pero no desde fuera? Casi siempre es el firewall del proveedor:
+[El panel no abre desde fuera](troubleshooting.md#el-panel-no-abre-desde-fuera).
 
-```bash
-read -rs ADMIN_PASSWORD && export ADMIN_PASSWORD
-docker compose -f docker-compose.prod.yml run --rm -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD \
-  api node dist/scripts/create-admin.mjs
-unset ADMIN_PASSWORD
-```
+## 8. Primer despliegue
 
-Para cambiar la contraseña (cierra todas las sesiones), la misma orden con `--reset` al final. También hay un modo
-interactivo (sin `ADMIN_PASSWORD`), pero no se ha probado con una terminal real: usa esta vía.
+Para comprobar la instalación, publica un sitio de ejemplo de GitHub. En el panel, **Crear proyecto**:
 
-Entra en `https://launchpad.example.com`.
+| Campo                 | Valor                                    |
+| --------------------- | ---------------------------------------- |
+| Nombre                | `prueba`                                 |
+| Repositorio de GitHub | `https://github.com/octocat/Spoon-Knife` |
+| Rama                  | `main`                                   |
+| Subdominio            | `prueba`                                 |
 
-## 9. Primer despliegue de prueba
+Deja lo demás como está.
 
-1. **Nuevo proyecto**: un repo público tuyo (`https://github.com/<usuario>/<repo>`), rama, subdominio y el puerto
-   en el que escucha la app. Si el repo tiene `Dockerfile`, se usa; si no, Launchpad detecta Node o un sitio
-   estático. Para un repo privado, añade después un token de GitHub de solo lectura en la página del proyecto.
-2. **Desplegar** y abre el deploy: verás el log del build en directo hasta `Deploy completado`.
-3. `https://<subdominio>.example.com` responde. Un subdominio sin proyecto devuelve 404.
+1. Abre el proyecto y pulsa **Desplegar**. Verás el log en directo.
+2. Espera a `Deploy completado: prueba.example.com sirve la versión nueva`.
+3. Abre `https://prueba.example.com`. **Ya tienes una app publicada.**
 
-## 10. Webhook de GitHub (deploy con cada push)
+Un subdominio sin proyecto responde 404 con «No hay ninguna aplicación publicada en esta dirección.»
 
-En la página del proyecto → _Webhook de GitHub_ → **Generar secreto**: muestra la URL y el secreto, que **solo se
-ve en ese momento**. En
-GitHub → repo → _Settings → Webhooks → Add webhook_: esa URL, _Content type_ `application/json`, el secreto y solo
-el evento _push_. Cada push a la rama configurada construye su HEAD. Comprueba la entrega en _Recent Deliveries_
-(respuesta `202`).
+**Ahora la tuya.** Con un `Dockerfile` en la raíz, Launchpad lo usa. Sin él, reconoce proyectos de Node y sitios
+estáticos. Dos cosas que conviene saber antes:
 
-## 11. Alertas a Discord (opcional)
+- La app tiene que escuchar en el puerto que recibe en la variable `PORT`.
+- Un `Dockerfile` propio debe terminar con un usuario sin privilegios (`USER node`, `USER 1000`…). Como `root` no se
+  publica.
 
-En Discord → _Ajustes del servidor → Integraciones → Webhooks → Nuevo webhook_ → copiar la URL. En el `.env`:
-`DISCORD_WEBHOOK_URL=<url>` (solo se aceptan URLs de Discord). Recrea el worker:
-`docker compose -f docker-compose.prod.yml up -d --no-deps worker`. En el panel → **Alertas** → **Enviar prueba**.
+El resto (repos privados, variables, bases de datos…) está en la [guía de uso](usage.md).
 
-## 12. Copias de seguridad
+## 9. Desplegar con cada `git push`
 
-Qué hay que guardar **fuera del servidor**:
+En un proyecto con un repo **tuyo**:
 
-| Qué                        | Cómo                                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `MASTER_KEY` y el `.env`   | En tu gestor de contraseñas (una vez, y tras cada cambio).                                                                     |
-| BD de Launchpad            | `pg_dump` (abajo): proyectos, historial, variables cifradas, usuarios.                                                         |
-| BD gestionadas de tus apps | El panel hace una copia diaria (03:00) en el volumen `launchpad_lp-backups` y permite descargarlas. Copia esos ficheros fuera. |
+1. En el panel, en _Webhook de GitHub_, pulsa **Generar secreto**. Copia la _Payload URL_ y el secreto, que solo se enseña
+   esa vez.
+2. En GitHub, en el repo: _Settings → Webhooks → Add webhook_. Pega la URL y el secreto, elige _Content type_
+   `application/json` y deja _Just the push event_.
+3. GitHub manda un `ping`. En _Recent Deliveries_ deberías ver una respuesta `200`, y en el panel, «Verificado».
+4. Haz un push a la rama del proyecto: ahora la respuesta es `202` y aparece un deploy nuevo en el historial.
 
-```bash
-cd /opt/launchpad
-docker compose -f docker-compose.prod.yml exec -T postgres pg_dump -U launchpad -Fc launchpad \
-  > ~/launchpad-$(date +%F).dump
-chmod 600 ~/launchpad-*.dump
-```
+¿Responde 401? Mira [El webhook responde 401](troubleshooting.md#el-webhook-responde-401).
 
-Las imágenes de las apps no hace falta guardarlas: se reconstruyen desde sus repos.
+## 10. Alertas en Discord (opcional)
 
-## 13. Actualizar
+Avisan de despliegues fallidos, apps y bases de datos caídas, reinicios repetidos y copias que fallan.
 
-```bash
-cd /opt/launchpad
-git pull
-docker compose -f docker-compose.prod.yml build api worker web caddy
-docker compose -f docker-compose.prod.yml exec -T postgres pg_dump -U launchpad -Fc launchpad > ~/launchpad-pre-update-$(date +%F).dump
-docker compose -f docker-compose.prod.yml run --rm api node db/dist/migrate.mjs
-docker compose -f docker-compose.prod.yml up -d
-```
+1. En Discord: _Ajustes del servidor → Integraciones → Webhooks → Nuevo webhook_ → copiar la URL.
+2. En el `.env`, quita el `#` de `DISCORD_WEBHOOK_URL=` y pon esa URL. Es un secreto: quien la tenga puede escribir en tu
+   canal.
+3. Aplica el cambio: `lp up -d --no-deps worker`.
+4. En el panel, **Alertas** → **Enviar prueba**. Deberías ver el mensaje en Discord.
 
-Las apps siguen sirviendo mientras se recrean la API, el worker y el panel; al recrear Caddy hay un corte de
-segundos (el worker vuelve a registrar las rutas en la siguiente reconciliación, cada 30 s como máximo).
+## 11. Antes de darlo por terminado
 
-## 14. Recuperación
+- [ ] La `MASTER_KEY` está en tu gestor de contraseñas, fuera del servidor.
+- [ ] Tienes una [copia fuera del servidor](backups.md#copia-externa). Las copias automáticas de las bases de datos se
+      quedan en el mismo disco.
+- [ ] `systemctl is-enabled launchpad-iptables.service` responde `enabled`.
+- [ ] Si el token de Cloudflare caduca, tienes un recordatorio.
 
-**Tras un reinicio** no hay que hacer nada: los contenedores tienen `restart: unless-stopped` y el worker vuelve a
-registrar en Caddy las rutas de las apps en marcha.
-
-**En un servidor nuevo** (o tras perder el disco), con el mismo `.env` (sobre todo la misma `MASTER_KEY`) y una copia:
-
-```bash
-# Pasos 2, 3, 5 y 6 de esta guía, y después:
-docker compose -f docker-compose.prod.yml up -d --wait postgres
-docker compose -f docker-compose.prod.yml exec -T postgres pg_restore -U launchpad -d launchpad --clean --if-exists \
-  < ~/launchpad-AAAA-MM-DD.dump
-docker compose -f docker-compose.prod.yml run --rm api node db/dist/migrate.mjs
-docker compose -f docker-compose.prod.yml up -d
-```
-
-Vuelven el administrador, los proyectos, el historial y las variables. Las imágenes no: en cada proyecto,
-**Desplegar** vuelve a construirlo. Las BD gestionadas se restauran desde su copia en el panel.
+Cuando salga una versión nueva: [Actualizar](update.md).
 
 ## Prueba local sin dominio
 
-Para ver Launchpad funcionando antes de tener dominio (o en una máquina de pruebas), en **HTTP, sin TLS**. No hay
-modo de TLS local: es solo para probar, nunca para exponerlo a Internet.
+Launchpad completo en una máquina Linux con Docker, por HTTP y accesible **solo desde esa máquina**. No hacen falta
+dominio, Cloudflare ni firewall. El puerto 80 tiene que estar libre. Con Docker Desktop no está probado.
 
-En el `.env`, en lugar del bloque de Caddy del paso 3:
-
-```dotenv
-LP_TLS_MODE=local
-LP_BASE_DOMAIN=localhost
-LP_HTTPS_PORT=80          # en modo local Caddy escucha en el 80 del contenedor
-WEB_ORIGIN=http://launchpad.localhost
-PUBLIC_BASE_URL=http://localhost
-BASE_DOMAIN=localhost
-PANEL_URL=http://launchpad.localhost
+```bash
+sudo mkdir -p /opt/launchpad /var/lib/launchpad/diskprobe && sudo chown "$USER" /opt/launchpad
+git clone --branch v1.0.0 https://github.com/xavki/launchpad-selfhosted.git /opt/launchpad
+cd /opt/launchpad
+alias lp='docker compose -f docker-compose.prod.yml'
 ```
 
-El resto igual (sin `CLOUDFLARE_API_TOKEN` ni `LP_ACME_EMAIL`: Compose avisará de que no están definidas, y en
-modo local no importa). Pasos 5, 8 y 9; el panel queda en
-`http://launchpad.localhost` y cada app en `http://<subdominio>.localhost` (los navegadores resuelven
-`*.localhost` a la propia máquina). Desde otra máquina no funciona sin DNS propio.
+Crea el `.env` con este contenido exacto (los dos secretos se generan solos):
 
-## Limitaciones
+```bash
+install -m 600 /dev/null .env
+cat > .env <<EOF
+LP_BASE_DOMAIN=localhost
+LP_TLS_MODE=local
+LP_HTTPS_PORT=80
+LP_HTTPS_BIND=127.0.0.1
+WEB_ORIGIN=http://launchpad.localhost
+PUBLIC_BASE_URL=http://localhost
+PANEL_URL=http://launchpad.localhost
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+MASTER_KEY=$(openssl rand -base64 32)
+EOF
+```
 
-Las del [README](../README.md#limitaciones-conocidas), y además, para quien instala:
+`LP_HTTPS_BIND=127.0.0.1` es lo que lo cierra a tu máquina: no lo quites, porque la contraseña viaja sin cifrar.
 
-- **Solo repos de confianza.** El aislamiento es el de Docker (sin `userns-remap` ni gVisor): un escape del
-  contenedor daría acceso al servidor. El worker tiene el socket de Docker, que equivale a root en el host.
-- **Un solo administrador, una instalación por servidor**, con nombres y rangos de red fijos.
-- **HTTPS solo con Cloudflare** como DNS (DNS-01 para el comodín). Otro proveedor exige recompilar Caddy con su
-  módulo y adaptar las plantillas de `infra/caddy`.
-- **Repos privados solo de GitHub** por HTTPS con token.
-- Las copias de las BD se quedan en el mismo disco hasta que tú las saques.
+Construye, prepara la base de datos, crea tu usuario y arranca:
 
-## Qué se ha verificado de esta guía
+```bash
+lp build
+lp up -d --wait postgres redis
+lp run --rm api node db/dist/migrate.mjs
+lp run --rm api node dist/scripts/create-admin.mjs    # pregunta usuario y contraseña
+lp up -d --wait
+curl -s -H 'Host: launchpad.localhost' http://127.0.0.1/api/health
+```
 
-Prueba desde cero del 2026-12-09, en un Docker limpio y aislado (`docker:29-dind`, x86_64), con los ficheros del
-repositorio y un `.env` nuevo generado allí, en **modo local (HTTP)**:
+Deberías ver `{"status":"ok"}`. Abre `http://launchpad.localhost` y sigue el [paso 8](#8-primer-despliegue): la app
+quedará en `http://prueba.localhost`. Usa Chrome, Edge o Firefox, que llevan `*.localhost` a tu propia máquina.
 
-| Paso                                                                   | Resultado                                                                                           |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Build de las cuatro imágenes y migraciones (paso 5)                    | OK (Caddy ~3 min, API ~3 min).                                                                      |
-| Firewall (paso 6)                                                      | OK: añadir, idempotencia, `REJECT` final, `remove`; comprobación de aislamiento 21/21.              |
-| Arranque, panel y 404 de un subdominio sin proyecto                    | OK.                                                                                                 |
-| Administrador y login (paso 8)                                         | OK con `ADMIN_USERNAME`/`ADMIN_PASSWORD`.                                                           |
-| Primer despliegue (paso 9): build, healthcheck, ruta y logs en directo | OK (repo público estático).                                                                         |
-| Copia y recuperación en una BD vacía (pasos 12 y 14)                   | OK: sesión, proyecto y ruta de vuelta.                                                              |
-| Reinicio del servidor                                                  | OK: todo vuelve solo y la app responde en segundos; las reglas de iptables no (de ahí el servicio). |
+Los webhooks no funcionan así, porque GitHub no llega a tu máquina. Para retirarlo todo, [Desinstalar](#desinstalar).
 
-**Sin verificar en esta prueba** (necesitan un dominio, credenciales o un servidor real que no se usaron): HTTPS con
-certificado de staging y de producción (paso 7), DNS de Cloudflare (paso 4), webhook de GitHub (paso 10), alertas a
-Discord (paso 11), el servicio systemd del firewall (sin systemd en el entorno de prueba), la actualización (paso
-13; el mismo procedimiento se usa en la instalación del autor) y ARM64 (lo cubre el CI y la instalación del autor).
+## Desinstalar
+
+> **Borra también todas las apps, sus bases de datos y sus copias.** No hay vuelta atrás. Si quieres conservar algo, haz
+> antes una [copia externa](backups.md#copia-externa) y sácala del servidor.
+
+Con el `.env` en su sitio, porque Compose lo necesita. Si lo descargaste en otra carpeta, cambia `/opt/launchpad` por ella
+también en la última orden:
+
+```bash
+cd /opt/launchpad
+alias lp='docker compose -f docker-compose.prod.yml'
+```
+
+```bash
+docker ps -aq --filter label=launchpad.managed=true | xargs -r docker rm -f -v
+lp down -v
+docker volume ls -q --filter label=launchpad.managed=true | xargs -r docker volume rm
+docker network ls -q --filter label=launchpad.managed=true | xargs -r docker network rm
+docker images -q --filter label=launchpad.project | sort -u | xargs -r docker rmi -f
+docker rmi launchpad-caddy:prod launchpad-api:prod launchpad-worker:prod launchpad-web:prod
+sudo sh infra/host/launchpad-iptables.sh remove
+sudo systemctl disable --now launchpad-iptables.service        # si lo instalaste
+sudo rm -rf /etc/systemd/system/launchpad-iptables.service /usr/local/sbin/launchpad-iptables.sh /var/lib/launchpad /opt/launchpad
+```
+
+- Con un puerto distinto del 443: `sudo LP_PORT=8443 sh infra/host/launchpad-iptables.sh remove`.
+- Si otro servicio tuyo está conectado a una red `launchpad-ext-…` ([rutas externas](usage.md#rutas-externas)),
+  desconéctalo antes: Docker no borra una red en uso.
+- Si alguna vez actualizaste, quedan las imágenes de la versión anterior:
+  `docker image ls -q --filter reference='launchpad-*:anterior' | xargs -r docker rmi`.
+- La caché de los builds es común a todo el servidor. Si quieres vaciarla: `docker builder prune`.
+
+Comprobación: `docker ps -a` y `docker volume ls` ya no enseñan nada que empiece por `launchpad` ni por `lp-`.
+
+Fuera del servidor quedan por borrar los dos registros DNS, el token de Cloudflare, los webhooks y tokens de GitHub y el
+webhook de Discord.
+
+## Qué se ha verificado
+
+Con la versión 1.0.0, el 22 de diciembre de 2026, en un Docker limpio y aislado (`docker:29-dind`, x86_64) y en modo local
+(HTTP). Las órdenes son las de estas guías, ejecutadas tal como están escritas.
+
+| Qué                                                                                                                        | Resultado                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Instalar desde cero                                                                                                        | OK. Construir las cuatro imágenes y arrancar tardó unos 4 minutos en un PC x86_64.                                         |
+| Firewall y aislamiento                                                                                                     | OK: 22 comprobaciones, 0 fallos. Repetir `add` no duplica reglas, y `remove` las quita todas.                              |
+| Desplegar                                                                                                                  | OK: un sitio estático, una app de Node con base de datos y un Dockerfile por etapas con migración.                         |
+| Push de GitHub, versión nueva y vuelta atrás                                                                               | OK, con las entregas de GitHub simuladas.                                                                                  |
+| El worker muere a mitad de un despliegue, de una copia o de una restauración                                               | OK: no se pierde ningún dato y nada queda bloqueado.                                                                       |
+| Reiniciar el servidor                                                                                                      | OK: el panel y las apps vuelven solos en unos 20 segundos. Las reglas del firewall no: para eso está su servicio (paso 6). |
+| [Actualizar](update.md) desde la versión anterior, volver atrás y actualizar de nuevo                                      | OK. Al actualizar, las apps estuvieron 2 segundos sin responder.                                                           |
+| [Copia externa](backups.md#copia-externa) y [recuperación](backups.md#recuperar-en-un-servidor-nuevo) en un servidor vacío | OK: vuelven la sesión, los proyectos, las variables, las apps y una base de datos de 200.000 filas.                        |
+| [Cambiar la `MASTER_KEY`](configuration.md#cambiar-la-master_key)                                                          | OK.                                                                                                                        |
+| [Desinstalar](#desinstalar)                                                                                                | OK: no queda nada de Launchpad, y otro servicio que había en la máquina sigue igual.                                       |
+
+**Sin verificar en esa prueba**, porque necesita un dominio, credenciales o un servidor real:
+
+- El certificado y el DNS de Cloudflare (pasos 2, 5 y 7), las entregas reales de GitHub y las alertas de Discord (pasos 9 y
+  10). Funcionan en el servidor del autor con la versión anterior; en otro no se han probado.
+- El servicio systemd del firewall (paso 6) y el cron de la copia externa: el entorno no tenía ni systemd ni cron.
+- ARM64 en un servidor real. Emulado (QEMU), las cuatro imágenes se construyen, y la API, el panel, Caddy y las
+  herramientas del worker funcionan. El servidor del autor es ARM64 y usa la versión anterior.

@@ -69,7 +69,7 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
     );
     while (Date.now() < deadline) {
       await assertAlive(docker, containerName);
-      if (await runProbe(docker, options.probe)) return;
+      if (await runProbe(docker, options.probe, PROBE_TIMEOUT_MS)) return;
       await sleep(poll);
     }
     throw new NotReadyError(`La app no respondió por HTTP en ${Math.round(timeoutMs / 1000)} s`);
@@ -86,7 +86,8 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
     const health = info.State.Health;
     if (health?.Status === 'healthy') return;
     if (health?.Status === 'unhealthy') {
-      const last = health.Log?.at(-1)?.Output?.trim().slice(0, 300);
+      // Sin recortar: puede llevar secretos de la app, y quien lo muestra los oculta ANTES de cortarlo.
+      const last = health.Log?.at(-1)?.Output?.trim();
       throw new NotReadyError(`El healthcheck falló${last ? `: ${last}` : ''}`);
     }
     await sleep(poll);
@@ -94,11 +95,15 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
   throw new NotReadyError(`El healthcheck no pasó en ${Math.round(timeoutMs / 1000)} s`);
 }
 
+const PROBE_TIMEOUT_MS = 8000;
+
 // Un intento de la sonda: contenedor efímero que hace una petición HTTP. true si hubo respuesta HTTP
-// (cualquier código: lo que se comprueba es que el servidor contesta).
+// (cualquier código: lo que se comprueba es que el servidor contesta). Con plazo: una respuesta que no termina
+// nunca (un flujo de eventos en la portada) dejaría el deploy, y la cola entera, esperando para siempre.
 async function runProbe(
   docker: Docker,
   probe: NonNullable<WaitOptions['probe']>,
+  timeoutMs: number,
 ): Promise<boolean> {
   const expected = {
     name: probeContainerName(probe.deploymentId),
@@ -112,7 +117,7 @@ async function runProbe(
   const container = await docker.createContainer(spec);
   try {
     await container.start();
-    await container.wait();
+    await Promise.race([container.wait(), sleep(timeoutMs)]);
     const output = (await container.logs({ stdout: true, stderr: true })).toString('utf8');
     return /HTTP\/\d(?:\.\d)? \d{3}/.test(output);
   } finally {

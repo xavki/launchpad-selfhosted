@@ -110,11 +110,12 @@ describe('repo privado en el pipeline', () => {
 });
 
 // Opcional: un repo privado REAL de GitHub. Necesita LP_TEST_GITHUB_TOKEN (fine-grained, solo lectura de
-// ese repo) y, si no es el de por defecto, LP_TEST_PRIVATE_REPO=owner/repo. Nunca se imprime el token.
+// ese repo) y LP_TEST_PRIVATE_REPO=owner/repo. Nunca se imprime el token.
 const realToken = process.env.LP_TEST_GITHUB_TOKEN;
-const realRepo = `https://github.com/${process.env.LP_TEST_PRIVATE_REPO ?? 'xavki/launchpad-private-test'}`;
+const realRepoName = process.env.LP_TEST_PRIVATE_REPO;
+const realRepo = `https://github.com/${realRepoName}`;
 
-describe.skipIf(!realToken)('repo privado REAL de GitHub', () => {
+describe.skipIf(!realToken || !realRepoName)('repo privado REAL de GitHub', () => {
   it('se clona con el token, sin él no, y el token no queda en .git/config', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lp-private-'));
     try {

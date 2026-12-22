@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle,
   ArrowLeft,
   Box,
   DatabaseZap,
@@ -12,12 +11,18 @@ import {
 } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 import { isActiveStatus } from '@launchpad/shared';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { DeploymentStatusBadge, HEALTH_CHECK_LABELS } from '@/components/deployment-status-badge';
+import { LoadError } from '@/components/load-error';
 import { LogViewer } from '@/components/log-viewer';
-import { api, errorMessage } from '@/lib/api';
-import { formatDate, formatDuration, releaseSummary, STRATEGY_LABELS } from '@/lib/format';
+import { PageHeading } from '@/components/page-heading';
+import { api } from '@/lib/api';
+import {
+  formatDate,
+  formatDuration,
+  formatNumber,
+  releaseSummary,
+  STRATEGY_LABELS,
+} from '@/lib/format';
 
 export function DeploymentPage() {
   const { id = '' } = useParams();
@@ -30,6 +35,14 @@ export function DeploymentPage() {
       query.state.data && isActiveStatus(query.state.data.status) ? 3000 : false,
   });
 
+  // Solo para decir de qué proyecto es: si falla, la página sirve igual.
+  const projectId = deployment.data?.projectId;
+  const project = useQuery({
+    queryKey: ['project', projectId],
+    queryFn: () => api.getProject(projectId!),
+    enabled: projectId !== undefined,
+  });
+
   if (deployment.isPending) {
     return (
       <div className="text-muted-foreground flex items-center justify-center gap-2 py-16">
@@ -38,22 +51,22 @@ export function DeploymentPage() {
     );
   }
 
-  if (deployment.isError) {
+  if (deployment.isLoadingError) {
     return (
-      <Card className="border-destructive/50">
-        <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <AlertCircle className="text-destructive size-8" />
-          <p>{errorMessage(deployment.error)}</p>
-          <Button variant="outline" asChild>
-            <Link to="/">Volver a proyectos</Link>
-          </Button>
-        </CardContent>
-      </Card>
+      <LoadError
+        error={deployment.error}
+        onRetry={() => void deployment.refetch()}
+        backToProjects
+      />
     );
   }
 
   const d = deployment.data;
   const duration = formatDuration(d.startedAt, d.finishedAt);
+  const projectName = project.data?.name;
+  const title = ['Deploy', d.commitSha?.slice(0, 7), projectName && `de ${projectName}`]
+    .filter(Boolean)
+    .join(' ');
 
   // Al terminar el stream, el estado final ya está en la BD: refrescamos el detalle y el historial.
   function handleEnd() {
@@ -68,17 +81,20 @@ export function DeploymentPage() {
         to={`/projects/${d.projectId}`}
         className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
       >
-        <ArrowLeft className="size-4" /> Proyecto
+        <ArrowLeft className="size-4" /> {projectName ?? 'Proyecto'}
       </Link>
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold">Deploy</h1>
-          <DeploymentStatusBadge status={d.status} />
+          <PageHeading title={title} />
+          {/* role="status": el paso a «En marcha» o «Fallido» se anuncia sin mover el foco. */}
+          <span role="status" className="flex">
+            <DeploymentStatusBadge status={d.status} />
+          </span>
         </div>
         <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <span className="flex items-center gap-1">
-            <GitBranch className="size-3.5" /> {d.branch}
+          <span className="flex min-w-0 items-center gap-1">
+            <GitBranch className="size-3.5 shrink-0" /> <span className="truncate">{d.branch}</span>
           </span>
           {d.commitSha && (
             <span className="flex min-w-0 items-center gap-1">
@@ -91,9 +107,10 @@ export function DeploymentPage() {
           {duration && <span>Duración: {duration}</span>}
         </div>
         {d.imageTag && (
-          <p className="text-muted-foreground flex items-center gap-1 text-sm">
-            <Box className="size-3.5" /> Imagen:{' '}
-            <code className="text-foreground">{d.imageTag}</code> · puerto {d.port}
+          <p className="text-muted-foreground text-sm">
+            <Box className="mr-1 inline size-3.5" />
+            Imagen: <code className="text-foreground break-all">{d.imageTag}</code> · puerto{' '}
+            {d.port}
             {d.buildTarget && (
               <>
                 {' '}
@@ -105,7 +122,7 @@ export function DeploymentPage() {
         )}
         {d.cpus !== null && d.memoryMb !== null && (
           <p className="text-muted-foreground flex items-center gap-1 text-sm">
-            <Gauge className="size-3.5" /> CPU {d.cpus} · RAM {d.memoryMb} MB
+            <Gauge className="size-3.5" /> CPU {formatNumber(d.cpus)} · RAM {d.memoryMb} MB
             {d.deployStrategy && <> · {STRATEGY_LABELS[d.deployStrategy]}</>}
           </p>
         )}
@@ -113,11 +130,12 @@ export function DeploymentPage() {
           <p
             className={
               d.releaseStatus === 'failed' || d.releaseStatus === 'timeout'
-                ? 'text-destructive flex flex-wrap items-center gap-1 text-sm'
-                : 'text-muted-foreground flex flex-wrap items-center gap-1 text-sm'
+                ? 'text-destructive text-sm break-words'
+                : 'text-muted-foreground text-sm break-words'
             }
           >
-            <DatabaseZap className="size-3.5" /> Release
+            <DatabaseZap className="mr-1 inline size-3.5" />
+            Release
             {d.releaseTarget && (
               <>
                 {' '}
@@ -158,7 +176,7 @@ export function DeploymentPage() {
           )}
           {d.trigger === 'env' && d.sourceDeploymentId && (
             <>
-              variables aplicadas a la imagen de{' '}
+              configuración aplicada a la imagen de{' '}
               <Link
                 to={`/deployments/${d.sourceDeploymentId}`}
                 className="hover:text-foreground underline"
@@ -172,16 +190,17 @@ export function DeploymentPage() {
           <p
             className={
               d.healthCheck === 'liveness'
-                ? 'flex items-center gap-1 text-sm text-amber-700 dark:text-amber-300'
-                : 'text-muted-foreground flex items-center gap-1 text-sm'
+                ? 'text-sm text-amber-800 dark:text-amber-300'
+                : 'text-muted-foreground text-sm'
             }
           >
-            <HeartPulse className="size-3.5" /> {HEALTH_CHECK_LABELS[d.healthCheck]}
+            <HeartPulse className="mr-1 inline size-3.5" />
+            {HEALTH_CHECK_LABELS[d.healthCheck]}
           </p>
         )}
         {d.error && (
           <p
-            className="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm"
+            className="border-destructive/40 bg-destructive/10 dark:text-destructive rounded-md border px-3 py-2 text-sm break-words text-red-700"
             role="alert"
           >
             {d.error}

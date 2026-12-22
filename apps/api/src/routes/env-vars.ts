@@ -29,6 +29,7 @@ import {
 } from '@launchpad/shared/crypto';
 import { keyringFromEnv } from '../env';
 import { createApplyDeployment } from '../lib/apply-deployment';
+import { assertDatabaseNotBeingReplaced } from '../lib/deploy-guards';
 import { envConflictError, managedDbEnvName } from './database';
 import { HttpError, parseOrThrow } from '../lib/errors';
 import { requireAuth } from './auth';
@@ -354,6 +355,7 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
     const id = idParam(request.params);
     const [proj] = await app.db.select({ id: project.id }).from(project).where(eq(project.id, id));
     if (!proj) throw notFound();
+    await assertDatabaseNotBeingReplaced(app.db, id);
     const created = await createApplyDeployment(app.db, id);
     if (!created) throw new HttpError(409, 'NOT_RUNNING', 'El proyecto no está en marcha');
     await enqueueOrFail(request, created.id);

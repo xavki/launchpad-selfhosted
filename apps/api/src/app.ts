@@ -20,7 +20,7 @@ import { externalRouteRoutes } from './routes/external-routes';
 import { servicesRoutes, type ServicesOptions } from './routes/services';
 import { healthRoutes } from './routes/health';
 import { projectRoutes } from './routes/projects';
-import { webhookRoutes } from './routes/webhooks';
+import { webhookRoutes, type WebhookOptions } from './routes/webhooks';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -45,6 +45,7 @@ export interface BuildAppOptions {
   monitoring?: MonitoringOptions;
   services?: ServicesOptions;
   database?: DatabaseOptions;
+  webhooks?: WebhookOptions;
 }
 
 export async function buildApp({
@@ -56,6 +57,7 @@ export async function buildApp({
   monitoring,
   services,
   database,
+  webhooks,
 }: BuildAppOptions) {
   const app = Fastify({
     logger:
@@ -85,8 +87,15 @@ export async function buildApp({
   // global: false → el rate limit solo se aplica a las rutas que lo configuran (login).
   await app.register(rateLimit, {
     global: false,
-    errorResponseBuilder: (_request, context) =>
-      new HttpError(429, 'RATE_LIMITED', `Demasiados intentos. Reintenta en ${context.after}.`),
+    errorResponseBuilder: (_request, context) => {
+      // context.after ya trae el tiempo escrito, pero en inglés.
+      const seconds = Math.ceil(context.ttl / 1000);
+      return new HttpError(
+        429,
+        'RATE_LIMITED',
+        `Demasiados intentos. Reintenta en ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}.`,
+      );
+    },
   });
 
   // Protección CSRF (además de la cookie SameSite=Strict), en peticiones que modifican datos:
@@ -145,7 +154,7 @@ export async function buildApp({
   await app.register(servicesRoutes, { prefix: '/api', ...services });
   await app.register(externalRouteRoutes, { prefix: '/api' });
   // Sin sesión (lo llama GitHub): plugin aparte, con su propio parser de cuerpo y sus límites.
-  await app.register(webhookRoutes, { prefix: '/api/webhooks' });
+  await app.register(webhookRoutes, { prefix: '/api/webhooks', ...webhooks });
 
   return app;
 }

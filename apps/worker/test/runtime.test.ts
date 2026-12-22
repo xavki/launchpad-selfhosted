@@ -180,6 +180,21 @@ describe('Dockerfiles propios', () => {
     expect(probes).toEqual([]);
   });
 
+  it('una portada que no termina de enviarse (un flujo de eventos) también está lista', async () => {
+    const proj = await ctx.newProject({ subdomain: 'sin-fin' });
+    const server = "res.write('hola'); setInterval(() => res.write('.'), 500);";
+    const files = {
+      Dockerfile:
+        'FROM node:24-alpine\nUSER node\nCOPY server.js /server.js\nCMD ["node", "/server.js"]\n',
+      'server.js': `require('node:http').createServer((req, res) => { ${server} }).listen(8080);`,
+    };
+    const { status, dep } = await ctx.deploy(proj.id, fixtureClone(files), {
+      config: { healthTimeoutSeconds: 20 },
+    });
+    expect(status, dep.log ?? '').toBe('running');
+    expect(dep.healthCheck).toBe('http-probe');
+  }, 90_000);
+
   it('con HEALTHCHECK: se usa el del repo (con nuestro ritmo de arranque)', async () => {
     const proj = await ctx.newProject({ subdomain: 'custom-hc' });
     const { status, dep } = await ctx.deploy(proj.id, fixtureClone('dockerfile-healthcheck'));

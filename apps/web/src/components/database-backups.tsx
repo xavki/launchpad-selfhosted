@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpCircle,
@@ -10,30 +10,24 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  DEFAULT_IMPORT_MAX_MB,
   DUMP_FORMAT_ADVICE,
   type BackupKind,
   type DatabaseBackupInfo,
   type ManagedDatabaseInfo,
   type Project,
 } from '@launchpad/shared';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { ErrorText, QueryError } from '@/components/error-text';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { bytes } from '@/components/database-section';
-import { api, errorMessage } from '@/lib/api';
-import { formatDate } from '@/lib/format';
+import { Label } from '@/components/ui/label';
+import { api, ApiClientError, errorMessage } from '@/lib/api';
+import { formatBytes, formatDate } from '@/lib/format';
 
-// Copias de seguridad, importación y actualización (Fase 7b). Las copias están en el mismo disco que la
-// BD: protegen de errores y borrados, no de perder la máquina (offsite, en la Fase 8).
+// Copias de seguridad, importación y actualización. Las copias están en el mismo disco que la BD: protegen de
+// errores y borrados, no de perder la máquina.
 
 export const BACKUP_KIND_LABELS: Record<BackupKind, string> = {
   scheduled: 'Diaria',
@@ -44,85 +38,127 @@ export const BACKUP_KIND_LABELS: Record<BackupKind, string> = {
   final: 'Final',
 };
 
-export function DatabaseBackups({ project, db }: { project: Project; db: ManagedDatabaseInfo }) {
+// db = null: el proyecto no tiene BD (o ya no). Sus copias se siguen viendo y descargando: justo después de
+// borrarla, o con ella en «Error», es cuando más falta hacen.
+export function DatabaseBackups({
+  project,
+  db,
+}: {
+  project: Project;
+  db: ManagedDatabaseInfo | null;
+}) {
   const queryClient = useQueryClient();
-  const busy = db.operation !== null;
+  const [confirmUpgrade, setConfirmUpgrade] = useState(false);
+  const [restoring, setRestoring] = useState<DatabaseBackupInfo | null>(null);
+  const [deleting, setDeleting] = useState<DatabaseBackupInfo | null>(null);
+  const ready = db?.status === 'ready';
+  const busy = db !== null && db.operation !== null;
   const backups = useQuery({
     queryKey: ['database-backups', project.id],
     queryFn: () => api.getDatabaseBackups(project.id),
     refetchInterval: busy ? 2000 : 30_000,
   });
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['database', project.id] });
-    void queryClient.invalidateQueries({ queryKey: ['database-backups', project.id] });
-    void queryClient.invalidateQueries({ queryKey: ['database-events', project.id] });
-  };
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['database', project.id] }),
+      queryClient.invalidateQueries({ queryKey: ['database-backups', project.id] }),
+      queryClient.invalidateQueries({ queryKey: ['database-events', project.id] }),
+    ]);
   const backupNow = useMutation({
     mutationFn: () => api.createDatabaseBackup(project.id),
     onSuccess: refresh,
   });
   const upgrade = useMutation({
     mutationFn: () => api.upgradeDatabase(project.id),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setConfirmUpgrade(false);
+      void refresh();
+    },
+  });
+  const restore = useMutation({
+    mutationFn: (input: { backupId: string; confirmName: string }) =>
+      api.restoreDatabaseBackup(project.id, input.backupId, input.confirmName),
+    onSuccess: () => {
+      setRestoring(null);
+      void refresh();
+    },
   });
   const remove = useMutation({
     mutationFn: (backupId: string) => api.deleteDatabaseBackup(project.id, backupId),
-    onSuccess: refresh,
+    onSuccess: async () => {
+      await refresh();
+      setDeleting(null);
+    },
   });
-  const [restoreTarget, setRestoreTarget] = useState<DatabaseBackupInfo | null>(null);
+  const list = backups.data ?? [];
+  // Un proyecto que nunca ha tenido BD: no hay nada que contar.
+  if (!db && list.length === 0) {
+    return <QueryError query={backups}>No se pudieron cargar las copias de seguridad: </QueryError>;
+  }
 
   return (
     <div className="space-y-3 border-t pt-3">
-      {db.upgradeAvailable && (
+      {ready && db.upgradeAvailable && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-sky-500/40 p-2">
           <ArrowUpCircle className="size-4 text-sky-600" />
           <span>Hay una versión menor nueva de PostgreSQL. Se actualiza con una copia previa.</span>
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || upgrade.isPending}
-            onClick={() => upgrade.mutate()}
+            disabled={busy}
+            onClick={() => setConfirmUpgrade(true)}
           >
             Actualizar
           </Button>
-          {upgrade.isError && (
-            <span className="text-destructive">{errorMessage(upgrade.error)}</span>
-          )}
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">Copias de seguridad</h3>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || backupNow.isPending}
-          onClick={() => backupNow.mutate()}
-        >
-          {backupNow.isPending ? <Loader2 className="animate-spin" /> : <HardDriveDownload />} Copia
-          ahora
-        </Button>
+        {ready && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || backupNow.isPending}
+            onClick={() => backupNow.mutate()}
+          >
+            {backupNow.isPending ? <Loader2 className="animate-spin" /> : <HardDriveDownload />}{' '}
+            Copia ahora
+          </Button>
+        )}
       </div>
       <p className="text-muted-foreground text-xs">
-        Diaria a las 03:00 (hora de Madrid); se guardan las 7 últimas. Las manuales, hasta que las
-        borres. Están en el mismo disco que la BD.
+        {db
+          ? 'Diaria a las 03:00 (hora de Madrid); se guardan las 7 últimas. Las manuales, hasta que las borres. Están en el mismo disco que la BD.'
+          : 'Son de la base de datos que tuvo este proyecto. Crea una base de datos para restaurar una copia.'}
+        {db?.status === 'failed' &&
+          ' Para restaurar una, la base de datos tiene que volver a estar en marcha.'}
       </p>
-      {backupNow.isError && <p className="text-destructive">{errorMessage(backupNow.error)}</p>}
-      {backups.data && backups.data.length === 0 && (
+      <ErrorText error={backupNow.error} />
+      {backups.isPending && (
+        <p className="text-muted-foreground flex items-center gap-2 text-xs">
+          <Loader2 className="size-3 animate-spin" /> Cargando copias…
+        </p>
+      )}
+      <QueryError query={backups}>No se pudieron cargar las copias de seguridad: </QueryError>
+      {backups.data?.length === 0 && (
         <p className="text-muted-foreground text-xs">Todavía no hay copias.</p>
       )}
-      {backups.data && backups.data.length > 0 && (
+      {list.length > 0 && (
         <ul className="divide-y rounded-md border text-xs">
-          {backups.data.map((b) => (
+          {list.map((b) => (
             <li
               key={b.id}
               className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5"
             >
-              <span className="flex flex-wrap items-center gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge variant="outline">{BACKUP_KIND_LABELS[b.kind]}</Badge>
                 <span className="tabular-nums">{formatDate(b.createdAt)}</span>
                 {b.status === 'ok' && (
-                  <span className="text-muted-foreground">{bytes(b.sizeBytes)}</span>
+                  <span className="text-muted-foreground">
+                    {formatBytes(b.sizeBytes)}
+                    {b.expiresAt && ` · caduca el ${formatDate(b.expiresAt)}`}
+                  </span>
                 )}
                 {(b.status === 'queued' || b.status === 'running') && (
                   <span className="text-muted-foreground flex items-center gap-1">
@@ -130,50 +166,144 @@ export function DatabaseBackups({ project, db }: { project: Project; db: Managed
                   </span>
                 )}
                 {b.status === 'failed' && (
-                  <span className="text-destructive">Fallida: {b.error}</span>
+                  <span className="text-destructive min-w-0 break-words">Fallida: {b.error}</span>
                 )}
               </span>
-              {b.status === 'ok' && (
-                <span className="flex gap-1">
-                  <Button asChild size="sm" variant="ghost">
-                    <a href={api.databaseBackupDownloadUrl(b.id)} download>
-                      <Download /> Descargar
-                    </a>
-                  </Button>
+              <span className="flex flex-wrap gap-1">
+                {b.status === 'ok' && <DownloadLink backup={b} />}
+                {b.status === 'ok' && ready && (
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => setRestoreTarget(b)}
+                    onClick={() => setRestoring(b)}
+                    aria-label={`Restaurar la copia del ${formatDate(b.createdAt)}`}
                   >
                     <Undo2 /> Restaurar
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-destructive"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(b.id)}
-                    aria-label="Borrar copia"
-                  >
-                    <Trash2 />
-                  </Button>
-                </span>
-              )}
+                )}
+                {(b.status === 'ok' || b.status === 'failed') && (
+                  <DeleteButton backup={b} onClick={() => setDeleting(b)} />
+                )}
+              </span>
             </li>
           ))}
         </ul>
       )}
 
-      <ImportDump project={project} disabled={busy} onDone={refresh} />
+      {ready && <ImportDump project={project} disabled={busy} onDone={refresh} />}
 
-      <RestoreDialog
-        project={project}
-        target={restoreTarget}
-        onClose={() => setRestoreTarget(null)}
-        onDone={refresh}
+      <ConfirmDialog
+        open={confirmUpgrade}
+        onClose={() => setConfirmUpgrade(false)}
+        title="¿Actualizar PostgreSQL?"
+        confirmLabel="Actualizar"
+        action={upgrade}
+        onConfirm={() => upgrade.mutate()}
+      >
+        Primero se hace una copia y después se recrea el contenedor con la versión nueva. Durante
+        unos segundos la base de datos no responderá y la app puede dar errores.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={restoring !== null}
+        onClose={() => setRestoring(null)}
+        title="¿Restaurar esta copia?"
+        confirmLabel="Restaurar"
+        destructive
+        nameToType={project.name}
+        action={restore}
+        onConfirm={({ typed }) =>
+          restoring && restore.mutate({ backupId: restoring.id, confirmName: typed })
+        }
+      >
+        Se reemplazan TODOS los datos actuales por los de la copia del{' '}
+        {restoring && formatDate(restoring.createdAt)}. Antes se hace una copia automática; si la
+        restauración falla, la base de datos se deja como estaba.
+      </ConfirmDialog>
+
+      <DeleteBackupDialog
+        backup={deleting}
+        lastResort={db === null || deleting?.kind === 'final'}
+        onClose={() => setDeleting(null)}
+        action={remove}
+        onConfirm={remove.mutate}
       />
     </div>
+  );
+}
+
+function DownloadLink({ backup }: { backup: DatabaseBackupInfo }) {
+  return (
+    <Button asChild size="sm" variant="ghost">
+      <a
+        href={api.databaseBackupDownloadUrl(backup.id)}
+        download
+        aria-label={`Descargar la copia del ${formatDate(backup.createdAt)}`}
+      >
+        <Download /> Descargar
+      </a>
+    </Button>
+  );
+}
+
+function DeleteButton({ backup, onClick }: { backup: DatabaseBackupInfo; onClick: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="text-destructive"
+      onClick={onClick}
+      aria-label={`Borrar la copia del ${formatDate(backup.createdAt)}`}
+    >
+      <Trash2 />
+    </Button>
+  );
+}
+
+// Borrar una copia no tiene vuelta atrás. Si ya no existe la BD de la que salió (lastResort), puede ser lo
+// único que queda de esos datos: se pide además escribir el nombre.
+function DeleteBackupDialog({
+  backup,
+  lastResort,
+  onClose,
+  action,
+  onConfirm,
+}: {
+  backup: DatabaseBackupInfo | null;
+  lastResort: boolean;
+  onClose: () => void;
+  action: { isPending: boolean; error: unknown; reset: () => void };
+  onConfirm: (backupId: string) => void;
+}) {
+  const failed = backup?.status === 'failed';
+  return (
+    <ConfirmDialog
+      open={backup !== null}
+      onClose={onClose}
+      title={failed ? '¿Quitar esta copia fallida?' : '¿Borrar esta copia de seguridad?'}
+      confirmLabel={failed ? 'Quitar' : 'Borrar copia'}
+      destructive
+      nameToType={lastResort && !failed ? backup?.projectName : undefined}
+      action={action}
+      onConfirm={() => backup && onConfirm(backup.id)}
+    >
+      {backup && (
+        <>
+          <p>
+            {BACKUP_KIND_LABELS[backup.kind]} · {formatDate(backup.createdAt)}
+            {!failed && ` · ${formatBytes(backup.sizeBytes)}`} · proyecto{' '}
+            <code>{backup.projectName}</code>
+          </p>
+          <p>
+            {failed
+              ? 'No contiene datos: solo desaparece de la lista.'
+              : 'Se borra para siempre: no se podrá descargar ni restaurar.'}
+            {lastResort && !failed && ' Puede ser la única copia que queda de esos datos.'}
+          </p>
+        </>
+      )}
+    </ConfirmDialog>
   );
 }
 
@@ -189,8 +319,10 @@ function ImportDump({
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [typed, setTyped] = useState('');
+  const [percent, setPercent] = useState(0);
   const upload = useMutation({
-    mutationFn: (f: File) => api.importDatabaseDump(project.id, f),
+    mutationFn: (f: File) => api.importDatabaseDump(project.id, f, setPercent),
+    onMutate: () => setPercent(0),
     onSuccess: () => {
       setFile(null);
       setTyped('');
@@ -198,115 +330,92 @@ function ImportDump({
       onDone();
     },
   });
+
+  // Cerrar la pestaña corta la subida: el navegador pregunta antes.
+  useEffect(() => {
+    if (!upload.isPending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [upload.isPending]);
+
   return (
     <div className="space-y-2 rounded-md border p-2">
-      <p className="font-medium">Importar un dump</p>
-      <p className="text-muted-foreground text-xs">
-        Reemplaza TODOS los datos actuales (se hace una copia antes). Usa el formato custom:{' '}
+      <h3 className="font-medium">Importar un dump</h3>
+      <p id="dump-help" className="text-muted-foreground text-xs">
+        Reemplaza TODOS los datos actuales (se hace una copia antes). Solo vale el formato propio de{' '}
+        <code>pg_dump</code>, no un fichero SQL:{' '}
         <code>pg_dump -Fc --no-owner --no-acl -d &lt;bd&gt; &gt; copia.dump</code>. Un dump de una
-        versión de PostgreSQL más nueva que la BD se rechaza.
+        versión de PostgreSQL más nueva que la BD se rechaza. Tamaño máximo por defecto:{' '}
+        {DEFAULT_IMPORT_MAX_MB} MB.
       </p>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-1">
+        <Label htmlFor="dump-file">Fichero del dump</Label>
         <input
+          id="dump-file"
           ref={input}
           type="file"
-          accept=".dump,.sql,.backup,application/octet-stream"
-          className="text-xs"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          disabled={disabled}
+          accept=".dump,.backup,application/octet-stream"
+          aria-describedby="dump-help"
+          className="max-w-full text-xs"
+          onChange={(e) => {
+            // Otro fichero, otra confirmación.
+            setFile(e.target.files?.[0] ?? null);
+            setTyped('');
+            upload.reset();
+          }}
+          disabled={disabled || upload.isPending}
         />
-        {file && (
-          <>
-            <Input
-              className="h-8 w-52"
-              placeholder={`Escribe ${project.name}`}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              aria-label="Nombre del proyecto para confirmar"
-            />
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={disabled || upload.isPending || typed !== project.name}
-              onClick={() => upload.mutate(file)}
-            >
-              {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />} Importar (
-              {bytes(file.size)})
-            </Button>
-          </>
-        )}
       </div>
+      {file && (
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="space-y-1">
+            <Label htmlFor="dump-confirm">
+              <span>
+                Escribe <code>{project.name}</code> para confirmarlo
+              </span>
+            </Label>
+            <Input
+              id="dump-confirm"
+              className="h-8 w-60"
+              value={typed}
+              autoComplete="off"
+              onChange={(e) => setTyped(e.target.value)}
+              disabled={upload.isPending}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={disabled || upload.isPending || typed !== project.name}
+            onClick={() => upload.mutate(file)}
+          >
+            {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />} Importar (
+            {formatBytes(file.size)})
+          </Button>
+          {upload.isPending && (
+            <div className="flex w-full items-center gap-2 text-xs">
+              <progress max={100} value={percent} aria-label="Subida del dump" />
+              {percent < 100 ? `Subiendo: ${percent} %. No cierres esta página.` : 'Comprobando…'}
+            </div>
+          )}
+        </div>
+      )}
       {upload.isError && (
-        <p className="text-destructive text-xs">
-          {errorMessage(upload.error)}
-          {!errorMessage(upload.error).includes('pg_dump') && <> {DUMP_FORMAT_ADVICE}</>}
+        <p role="alert" className="text-destructive text-sm">
+          {errorMessage(upload.error)} {needsFormatAdvice(upload.error) && DUMP_FORMAT_ADVICE}
         </p>
       )}
     </div>
   );
 }
 
-function RestoreDialog({
-  project,
-  target,
-  onClose,
-  onDone,
-}: {
-  project: Project;
-  target: DatabaseBackupInfo | null;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [typed, setTyped] = useState('');
-  const restore = useMutation({
-    mutationFn: () => api.restoreDatabaseBackup(project.id, target!.id, typed),
-    onSuccess: () => {
-      setTyped('');
-      onClose();
-      onDone();
-    },
-  });
+// El consejo de formato solo tiene sentido si lo que falla es el formato, y si el mensaje no lo trae ya.
+function needsFormatAdvice(error: unknown): boolean {
   return (
-    <AlertDialog
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          setTyped('');
-          restore.reset();
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>¿Restaurar esta copia?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Se reemplazan TODOS los datos actuales por los de la copia del{' '}
-            {target ? formatDate(target.createdAt) : ''}. Antes se hace una copia automática; si la
-            restauración falla, la base de datos se deja como estaba. Escribe{' '}
-            <code>{project.name}</code> para confirmarlo.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <Input
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          aria-label="Nombre del proyecto"
-        />
-        {restore.isError && (
-          <p className="text-destructive text-sm">{errorMessage(restore.error)}</p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <Button
-            variant="destructive"
-            disabled={typed !== project.name || restore.isPending}
-            onClick={() => restore.mutate()}
-          >
-            {restore.isPending && <Loader2 className="animate-spin" />} Restaurar
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    error instanceof ApiClientError &&
+    error.body.error === 'INVALID_DUMP' &&
+    !errorMessage(error).includes('pg_dump')
   );
 }
 
@@ -314,11 +423,22 @@ function RestoreDialog({
 export function OrphanBackups() {
   const queryClient = useQueryClient();
   const orphans = useQuery({ queryKey: ['database-orphans'], queryFn: api.getOrphanBackups });
+  const [deleting, setDeleting] = useState<DatabaseBackupInfo | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteOrphanBackup(id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['database-orphans'] }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['database-orphans'] });
+      setDeleting(null);
+    },
   });
-  if (!orphans.data || orphans.data.length === 0) return null;
+  const list = orphans.data ?? [];
+  if (list.length === 0) {
+    return (
+      <QueryError query={orphans}>
+        No se pudieron cargar las copias de proyectos borrados:{' '}
+      </QueryError>
+    );
+  }
   return (
     <section className="space-y-2">
       <h2 className="text-lg font-medium">Copias de bases de datos de proyectos borrados</h2>
@@ -326,36 +446,26 @@ export function OrphanBackups() {
         Se conservan 30 días desde que se borró el proyecto.
       </p>
       <ul className="divide-y rounded-md border text-sm">
-        {orphans.data.map((b) => (
+        {list.map((b) => (
           <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <span>
-              <code>{b.projectName}</code> — {formatDate(b.createdAt)} · {bytes(b.sizeBytes)}
-              {b.expiresAt && (
-                <span className="text-muted-foreground">
-                  {' '}
-                  · caduca el {formatDate(b.expiresAt)}
-                </span>
-              )}
+            <span className="min-w-0 break-words">
+              <code>{b.projectName}</code> — {formatDate(b.createdAt)} · {formatBytes(b.sizeBytes)}
+              {b.expiresAt && ` · caduca el ${formatDate(b.expiresAt)}`}
             </span>
             <span className="flex gap-1">
-              <Button asChild size="sm" variant="ghost">
-                <a href={api.databaseBackupDownloadUrl(b.id)} download>
-                  <Download /> Descargar
-                </a>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-destructive"
-                onClick={() => remove.mutate(b.id)}
-                aria-label="Borrar copia"
-              >
-                <Trash2 />
-              </Button>
+              <DownloadLink backup={b} />
+              <DeleteButton backup={b} onClick={() => setDeleting(b)} />
             </span>
           </li>
         ))}
       </ul>
+      <DeleteBackupDialog
+        backup={deleting}
+        lastResort
+        onClose={() => setDeleting(null)}
+        action={remove}
+        onConfirm={remove.mutate}
+      />
     </section>
   );
 }

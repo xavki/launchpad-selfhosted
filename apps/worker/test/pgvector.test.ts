@@ -12,7 +12,6 @@ import {
 } from '@launchpad/shared';
 import {
   createBackup,
-  dropExtensionComments,
   importDump,
   restoreBackup,
   restoreList,
@@ -202,34 +201,6 @@ describe('especificación de la BD pgvector (sin Docker)', () => {
   });
 });
 
-describe('dump en SQL plano: sin COMMENT ON EXTENSION (sin Docker)', () => {
-  it('quita solo esas líneas, aunque lleguen partidas entre trozos', async () => {
-    const input = [
-      'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;',
-      "COMMENT ON EXTENSION vector IS 'vector data type and ivfflat and hnsw access methods';",
-      "COMMENT ON TABLE public.emb IS 'se conserva';",
-      'CREATE TABLE public.emb (e public.vector(3));',
-      "COMMENT ON EXTENSION pg_trgm IS 'x';",
-    ].join('\n');
-    const filter = dropExtensionComments();
-    const out: string[] = [];
-    filter.on('data', (c: Buffer | string) => out.push(c.toString()));
-    const done = new Promise((resolve) => filter.on('end', resolve));
-    // Trozos que cortan una línea por la mitad.
-    for (let i = 0; i < input.length; i += 7) filter.write(Buffer.from(input.slice(i, i + 7)));
-    filter.end();
-    await done;
-    expect(out.join('')).toBe(
-      [
-        'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;',
-        "COMMENT ON TABLE public.emb IS 'se conserva';",
-        'CREATE TABLE public.emb (e public.vector(3));',
-        '',
-      ].join('\n'),
-    );
-  });
-});
-
 describe('BD pgvector con Docker real', () => {
   it('crear: arranca con uid 999, el worker deja `vector` instalada y la app la usa sin ser superusuario', async () => {
     const { proj, container } = await readyDb({ flavor: 'pgvector' });
@@ -366,7 +337,7 @@ describe('BD pgvector con Docker real', () => {
       .update(managedDatabase)
       .set({ operation: 'import' })
       .where(eq(managedDatabase.projectId, plain.proj.id));
-    const failed = await importDump(deps(), plain.proj.id, importA, 'custom');
+    const failed = await importDump(deps(), plain.proj.id, importA);
     expect(failed).toMatch(/^failed:/);
     expect(failed).toContain('PostgreSQL 17 + pgvector');
 
@@ -376,7 +347,7 @@ describe('BD pgvector con Docker real', () => {
       .update(managedDatabase)
       .set({ operation: 'import' })
       .where(eq(managedDatabase.projectId, vec.proj.id));
-    expect(await importDump(deps(), vec.proj.id, importB, 'custom')).toBe('imported');
+    expect(await importDump(deps(), vec.proj.id, importB)).toBe('imported');
     const rows = await sqlApp(vec.container, 'SELECT count(*) FROM emb;');
     expect(rows.stdout.trim()).toBe('2');
   }, 600_000);

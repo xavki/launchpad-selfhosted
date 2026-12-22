@@ -10,6 +10,7 @@ import {
   logEntryFromFields,
   type DeploymentStatus,
 } from '@launchpad/shared';
+import { closeWhenSessionEnds } from '../auth/session';
 import { HttpError, parseOrThrow } from './errors';
 
 // Logs de un deploy por Server-Sent Events.
@@ -131,6 +132,7 @@ export function createLogStreamer(app: FastifyInstance, overrides: Partial<LogSt
     // El cliente se ha ido. Se escucha en la respuesta, no en la petición: el `close` de la petición
     // puede dispararse en cuanto se ha leído su cuerpo (vacío en un GET), no cuando cae la conexión.
     raw.on('close', close);
+    closeWhenSessionEnds(request, raw, close, options.heartbeatMs);
     openStreams.add(close);
 
     try {

@@ -84,7 +84,7 @@ async function newProject(name = 'app') {
     method: 'POST',
     url: '/api/projects',
     headers: headers(),
-    payload: { name, repoUrl: `https://github.com/xavki/${name}`, subdomain: name },
+    payload: { name, repoUrl: `https://github.com/usuario/${name}`, subdomain: name },
   });
   return res.json<Project>();
 }

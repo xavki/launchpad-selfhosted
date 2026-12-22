@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { and, eq, gt, inArray, ne } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
@@ -20,13 +19,14 @@ import {
 } from '@launchpad/shared';
 import { buildImage, type BuildFn } from './docker-build';
 import { decrypt, repoTokenAad } from '@launchpad/shared/crypto';
-import { detectProject, DetectionError } from './detect';
+import { detectProject, DetectionError, isRegularFile } from './detect';
 import { EnvLoadError, loadProjectEnv, type ProjectEnv } from './env-vars';
 import { cloneRepo, readCommit, type CloneFn } from './git';
 import { LogSink } from './log-sink';
 import type { ReleaseSpec } from './release';
+import { withRetries } from './retry';
 import { CommitPendingError, RuntimeError, startRelease, type RuntimeDeps } from './runtime';
-import { DEFAULT_DOCKERIGNORE, generateDockerfile } from './templates';
+import { dockerignoreFor, generateDockerfile } from './templates';
 
 // Un deploy de principio a fin:
 //   reclamar → validar → clonar → detectar → construir → arrancar sin cortar la versión anterior.
@@ -70,15 +70,6 @@ export function validateSource(proj: Pick<ProjectRow, 'repoUrl' | 'branch'>) {
   return { repoUrl: repoUrl.data, branch: branch.data };
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 type Outcome =
   | { status: 'running'; imageTag: string }
   | { status: 'failed'; error: string; imageTag: string | null }
@@ -91,20 +82,23 @@ export async function processDeployment(
   deploymentId: string,
 ): Promise<DeploymentStatus | 'skipped'> {
   const { db } = deps;
-  const [claimed] = await db
-    .update(deployment)
-    .set({ status: 'building', startedAt: new Date() })
-    .where(and(eq(deployment.id, deploymentId), eq(deployment.status, 'queued')))
-    .returning({
-      id: deployment.id,
-      projectId: deployment.projectId,
-      port: deployment.port,
-      healthcheckPath: deployment.healthcheckPath,
-      sourceDeploymentId: deployment.sourceDeploymentId,
-      imageTag: deployment.imageTag,
-      type: deployment.type,
-      trigger: deployment.trigger,
-    });
+  // Con reintentos: el job no se repite, y si Postgres se está reiniciando justo ahora el deploy se perdería.
+  const [claimed] = await withRetries(() =>
+    db
+      .update(deployment)
+      .set({ status: 'building', startedAt: new Date() })
+      .where(and(eq(deployment.id, deploymentId), eq(deployment.status, 'queued')))
+      .returning({
+        id: deployment.id,
+        projectId: deployment.projectId,
+        port: deployment.port,
+        healthcheckPath: deployment.healthcheckPath,
+        sourceDeploymentId: deployment.sourceDeploymentId,
+        imageTag: deployment.imageTag,
+        type: deployment.type,
+        trigger: deployment.trigger,
+      }),
+  );
   if (!claimed) return 'skipped';
 
   const sink = new LogSink(deps.redis, deploymentId);
@@ -206,17 +200,26 @@ export async function processDeployment(
   // stream ya ha caducado), el log guardado en la BD está completo.
   await sink.flush();
   if (outcome.status === 'failed') {
-    await db
-      .update(deployment)
-      .set({
-        status: 'failed',
-        // Si la imagen llegó a construirse se conserva la referencia (la imagen sigue en Docker).
-        imageTag: outcome.imageTag,
-        error: outcome.error,
-        log: sink.text(),
-        finishedAt: new Date(),
-      })
-      .where(eq(deployment.id, deploymentId));
+    const { imageTag, error } = outcome;
+    await withRetries(() =>
+      db
+        .update(deployment)
+        .set({
+          status: 'failed',
+          // Si la imagen llegó a construirse se conserva la referencia (la imagen sigue en Docker).
+          imageTag,
+          error,
+          log: sink.text(),
+          finishedAt: new Date(),
+        })
+        // Nunca sobre uno en marcha: la reconciliación publicaría la página de «detenida».
+        .where(
+          and(
+            eq(deployment.id, deploymentId),
+            inArray(deployment.status, ['building', 'starting']),
+          ),
+        ),
+    );
     // Alerta (Fase 6). El error ya pasó por el ocultador del log; el notificador nunca lanza, así que
     // un fallo de Discord no cambia el resultado del deploy.
     await deps.alerter?.notify({
@@ -227,10 +230,13 @@ export async function processDeployment(
     });
   } else if (outcome.status === 'discarded') {
     // Descartado a propósito: se guarda el motivo para el historial, pero no es un fallo ni se avisa.
-    await db
-      .update(deployment)
-      .set({ status: 'discarded', error: outcome.reason, log: sink.text(), finishedAt: new Date() })
-      .where(eq(deployment.id, deploymentId));
+    const { reason } = outcome;
+    await withRetries(() =>
+      db
+        .update(deployment)
+        .set({ status: 'discarded', error: reason, log: sink.text(), finishedAt: new Date() })
+        .where(eq(deployment.id, deploymentId)),
+    );
   } else {
     // running: el estado ya lo puso la transacción del cambio de versión. starting: lo dejará la
     // recuperación. En ambos casos solo se guarda el log (si la BD responde).
@@ -461,9 +467,9 @@ async function runSteps(
       buildVars.map((v) => v.name),
     );
     await writeFile(dockerfile, content);
-    if (!(await exists(join(repoDir, '.dockerignore')))) {
-      await writeFile(`${dockerfile}.dockerignore`, DEFAULT_DOCKERIGNORE);
-    }
+    const ownIgnore = join(repoDir, '.dockerignore');
+    const rules = (await isRegularFile(ownIgnore)) ? await readFile(ownIgnore, 'utf8') : null;
+    await writeFile(`${dockerfile}.dockerignore`, dockerignoreFor(rules));
     sink.info('Dockerfile generado por Launchpad:');
     for (const line of content.trimEnd().split('\n')) sink.line(`    ${line}`);
   }

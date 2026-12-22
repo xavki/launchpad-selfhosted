@@ -97,7 +97,7 @@ export async function insertProject(db: Db, overrides: Partial<typeof project.$i
     .values({
       name: `fixture-${counter}`,
       subdomain: `fixture-${counter}`,
-      repoUrl: 'https://github.com/xavki/fixture',
+      repoUrl: 'https://github.com/usuario/fixture',
       branch: 'main',
       port: 8080,
       ...overrides,
@@ -239,7 +239,7 @@ export async function insertManagedDb(
   overrides: {
     inject?: boolean;
     envName?: string;
-    status?: 'creating' | 'ready';
+    status?: 'creating' | 'ready' | 'deleting';
     image?: string;
     flavor?: 'postgres' | 'pgvector';
   } = {},
@@ -257,4 +257,28 @@ export async function insertManagedDb(
     memoryMb: 256,
   });
   return password;
+}
+
+// El servicio real, salvo que fallan las llamadas a `method` que cumplan `when` (no responde).
+export function failingWhen<T extends object>(
+  service: T,
+  method: keyof T,
+  when: (...args: unknown[]) => boolean,
+): T {
+  return new Proxy(service, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as unknown;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]): unknown => {
+        if (prop === method && when(...args)) throw new Error('ECONNREFUSED');
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+}
+
+// Solo falla la primera llamada (se está reiniciando).
+export function failingOnce<T extends object>(service: T, method: keyof T): T {
+  let calls = 0;
+  return failingWhen(service, method, () => calls++ === 0);
 }

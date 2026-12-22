@@ -1,15 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  AlertCircle,
-  FolderGit2,
-  GitBranch,
-  Globe,
-  Loader2,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+import { FolderGit2, GitBranch, Globe, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Project } from '@launchpad/shared';
 import { Badge } from '@/components/ui/badge';
@@ -18,11 +9,19 @@ import { Card, CardContent } from '@/components/ui/card';
 import { OrphanBackups } from '@/components/database-backups';
 import { DeleteProjectDialog } from '@/components/delete-project-dialog';
 import { RuntimeBadge } from '@/components/deployment-status-badge';
+import { LoadError } from '@/components/load-error';
+import { PageHeading } from '@/components/page-heading';
 import { ProjectFormDialog } from '@/components/project-form-dialog';
-import { api, errorMessage } from '@/lib/api';
+import { api } from '@/lib/api';
+import { PROJECT_TYPE_LABELS } from '@/lib/labels';
 
 export function ProjectsPage() {
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.listProjects });
+  const projects = useQuery({
+    queryKey: ['projects'],
+    queryFn: api.listProjects,
+    // Un push puede desplegar sin que nadie toque el panel.
+    refetchInterval: 15_000,
+  });
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Project | undefined>();
@@ -39,9 +38,9 @@ export function ProjectsPage() {
   }
 
   return (
-    <>
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Proyectos</h1>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <PageHeading title="Proyectos" />
         {projects.data && projects.data.length > 0 && (
           <Button onClick={openCreate}>
             <Plus /> Nuevo proyecto
@@ -55,16 +54,10 @@ export function ProjectsPage() {
         </div>
       )}
 
-      {projects.isError && (
-        <Card className="border-destructive/50">
-          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-            <AlertCircle className="text-destructive size-8" />
-            <p>No se pudieron cargar los proyectos: {errorMessage(projects.error)}</p>
-            <Button variant="outline" onClick={() => projects.refetch()}>
-              Reintentar
-            </Button>
-          </CardContent>
-        </Card>
+      {projects.isLoadingError && (
+        <LoadError error={projects.error} onRetry={() => void projects.refetch()}>
+          No se pudieron cargar los proyectos:{' '}
+        </LoadError>
       )}
 
       {projects.data?.length === 0 && (
@@ -97,11 +90,11 @@ export function ProjectsPage() {
         </ul>
       )}
 
-      <ProjectFormDialog open={formOpen} onOpenChange={setFormOpen} project={editing} />
       <OrphanBackups />
 
-      <DeleteProjectDialog project={deleting} onOpenChange={(open) => !open && setDeleting(null)} />
-    </>
+      <ProjectFormDialog open={formOpen} onOpenChange={setFormOpen} project={editing} />
+      <DeleteProjectDialog project={deleting} onClose={() => setDeleting(null)} />
+    </div>
   );
 }
 
@@ -118,38 +111,46 @@ function ProjectCard({
     <Card className="py-4">
       <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <h3 className="truncate font-medium">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="min-w-0 truncate font-medium">
               <Link to={`/projects/${project.id}`} className="hover:underline">
                 {project.name}
               </Link>
-            </h3>
+            </h2>
             <RuntimeBadge runtime={project.runtime} />
-            <Badge variant="secondary">{project.type}</Badge>
+            <Badge variant="secondary">{PROJECT_TYPE_LABELS[project.type]}</Badge>
           </div>
           <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <span className="flex min-w-0 items-center gap-1">
               <FolderGit2 className="size-3.5 shrink-0" />
               <span className="truncate">{project.repoUrl.replace('https://github.com/', '')}</span>
             </span>
-            <span className="flex items-center gap-1">
-              <GitBranch className="size-3.5" /> {project.branch}
+            <span className="flex min-w-0 items-center gap-1">
+              <GitBranch className="size-3.5 shrink-0" />
+              <span className="truncate">{project.branch}</span>
             </span>
-            <span className="flex items-center gap-1">
-              <Globe className="size-3.5" /> {project.subdomain}
+            <span className="flex min-w-0 items-center gap-1">
+              <Globe className="size-3.5 shrink-0" />
+              <span className="truncate">{project.subdomain}</span>
             </span>
-            <span>:{project.port}</span>
+            <span>Puerto {project.port}</span>
           </div>
         </div>
         <div className="flex shrink-0 gap-2">
-          <Button variant="outline" size="sm" onClick={onEdit}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onEdit}
+            aria-label={`Editar ${project.name}`}
+          >
             <Pencil /> Editar
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={onDelete}
-            className="text-destructive hover:text-destructive"
+            className="text-destructive"
+            aria-label={`Borrar ${project.name}`}
           >
             <Trash2 /> Borrar
           </Button>

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Queue } from 'bullmq';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Queue, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import {
   BUILD_QUEUE,
@@ -13,7 +14,8 @@ import {
 // (como la BD) para que index.ts controle su ciclo de vida. La API nunca toca Docker ni Caddy.
 export interface DeployQueue {
   enqueue(deploymentId: string): Promise<void>;
-  // Parar, arrancar, limpiar o sincronizar un proyecto.
+  // Parar, arrancar, limpiar o sincronizar un proyecto. La limpieza se encola ANTES de borrar el proyecto
+  // (ver CLEANUP_DELAY_MS).
   enqueueOperation(kind: ProjectOperation, projectId: string): Promise<void>;
   // Fase 7: limpieza de un proyecto borrado con BD gestionada (copia final, nombre para la copia).
   enqueueCleanup(
@@ -42,56 +44,46 @@ export function createDeployQueue(redisUrl: string): DeployQueue {
   connection.on('error', () => {});
   const queue = new Queue<JobData>(BUILD_QUEUE, { connection });
   const dbQueue = new Queue<DbJobData>(DB_QUEUE, { connection });
+  // Envíos que agotaron su plazo y todavía no se sabe en qué acaban (ver send).
+  let unsettled = 0;
 
   return {
     async enqueue(deploymentId) {
       // Además, un tope de tiempo: si Redis no está, BullMQ espera a que la conexión esté lista antes
       // de encolar (y no rechaza nunca). Comprobado en el test "cola no disponible".
       // jobId = deploymentId: BullMQ ignora un segundo add con el mismo id, así que no hay duplicados.
-      await withTimeout(
-        addJob('build', { kind: 'deploy', deploymentId }, deploymentId),
-        ENQUEUE_TIMEOUT_MS,
-      );
+      await send(() => addJob('build', { kind: 'deploy', deploymentId }, deploymentId));
     },
     async enqueueOperation(kind, projectId) {
       // Id único: dos "parar" seguidos son dos jobs, y el worker hace el segundo como no-op
       // (todas las operaciones son idempotentes).
-      await withTimeout(
-        addJob(kind, { kind, projectId }, `${kind}-${projectId}-${randomUUID()}`),
-        ENQUEUE_TIMEOUT_MS,
-      );
+      await send(() => addJob(kind, { kind, projectId }, `${kind}-${projectId}-${randomUUID()}`));
     },
     async enqueueCleanup(projectId, options) {
-      await withTimeout(
+      await send(() =>
         addJob(
           'cleanup',
           { kind: 'cleanup', projectId, ...options },
           `cleanup-${projectId}-${randomUUID()}`,
         ),
-        ENQUEUE_TIMEOUT_MS,
       );
     },
     async enqueueDb(data) {
-      await withTimeout(
+      await send(() =>
         dbQueue.add(data.kind, data, {
           jobId: `${data.kind}-${randomUUID()}`,
           attempts: 1,
           removeOnComplete: 100,
           removeOnFail: 100,
         }),
-        ENQUEUE_TIMEOUT_MS,
       );
     },
     async enqueueAlertTest() {
-      await withTimeout(
-        addJob('alert-test', { kind: 'alert-test' }, `alert-test-${randomUUID()}`),
-        ENQUEUE_TIMEOUT_MS,
-      );
+      await send(() => addJob('alert-test', { kind: 'alert-test' }, `alert-test-${randomUUID()}`));
     },
     async enqueueExternalRoutes() {
-      await withTimeout(
+      await send(() =>
         addJob('external-routes', { kind: 'external-routes' }, `external-routes-${randomUUID()}`),
-        ENQUEUE_TIMEOUT_MS,
       );
     },
     async close() {
@@ -104,6 +96,7 @@ export function createDeployQueue(redisUrl: string): DeployQueue {
   function addJob(name: string, data: JobData, jobId: string) {
     return queue.add(name, data, {
       jobId,
+      delay: data.kind === 'cleanup' ? CLEANUP_DELAY_MS : 0,
       // Sin reintentos: un build que falla suele volver a fallar igual.
       attempts: 1,
       // El resultado vive en Postgres; en Redis solo guardamos los últimos jobs para depurar.
@@ -111,22 +104,55 @@ export function createDeployQueue(redisUrl: string): DeployQueue {
       removeOnFail: 100,
     });
   }
-}
 
-// Si se agota el tiempo, el add podría completarse más tarde (al volver Redis). No pasa nada: el
-// deploy ya está marcado como fallido y el worker solo procesa deploys en estado `queued`.
-const ENQUEUE_TIMEOUT_MS = 3000;
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Sin respuesta de la cola en ${ms} ms`)), ms);
-  });
-  // Evita un "unhandled rejection" si el add falla después de que haya ganado el timeout.
-  promise.catch(() => {});
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
+  // Agotado el plazo, quien llama responde 503 y deja la BD como estaba; pero el envío sigue pendiente y se
+  // completaría al volver Redis. Ese trabajo se retira: una restauración que se dio por fallida no puede
+  // ejecutarse sola más tarde. Si el worker ya lo ha cogido, no se puede retirar hasta que lo suelta, pero ve que
+  // nadie lo pide y lo descarta. Por eso no se acepta nada más hasta saber en qué acaba: si entretanto se pidiera
+  // otra restauración, el worker tomaría la primera por la segunda.
+  async function send(add: () => Promise<Job>): Promise<void> {
+    if (unsettled > 0) throw new Error('La cola no responde: hay un envío anterior sin resolver');
+    let expired = false;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        expired = true;
+        unsettled++;
+        reject(new Error(`Sin respuesta de la cola en ${ENQUEUE_TIMEOUT_MS} ms`));
+      }, ENQUEUE_TIMEOUT_MS);
+    });
+    const added = add();
+    // El catch evita además un "unhandled rejection" si el envío falla después del plazo.
+    void added
+      .then((job) => (expired ? withdraw(job) : undefined))
+      .catch(() => {})
+      .finally(() => {
+        if (expired) unsettled--;
+      });
+    try {
+      await Promise.race([added, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
+
+// Falla mientras el worker lo tenga cogido. Solo se insiste, cada segundo, con los que se pueden confundir con una
+// petición posterior: operaciones de BD y limpiezas. Con un tope, para no dejar la API sin poder encolar nada.
+async function withdraw(job: Job): Promise<void> {
+  const mistakable = job.queueName === DB_QUEUE || job.name === 'cleanup';
+  for (let attempts = mistakable ? 100 : 1; attempts > 0; attempts--) {
+    try {
+      return await job.remove();
+    } catch {
+      await sleep(1000, undefined, { ref: false });
+    }
+  }
+}
+
+// Al borrar un proyecto, primero se encola su limpieza y después se borra la fila: si la cola no responde,
+// no se ha borrado nada y se puede repetir. El worker se niega a limpiar un proyecto que siga en la BD, así
+// que el trabajo espera lo justo para que la fila ya no esté.
+const CLEANUP_DELAY_MS = 5000;
+
+const ENQUEUE_TIMEOUT_MS = 3000;

@@ -1,29 +1,19 @@
-import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type Docker from 'dockerode';
 import { execIn } from '../src/docker-exec';
 
-// El resto de tests de este paquete usan Docker real ): aquí no, porque
-// esta prueba reproduce una carrera del DEMONIO de Docker que no se puede provocar a voluntad con un
-// contenedor real (ver "causa" en el commit): `exec.inspect()` puede devolver `Running: false` un instante
+// El resto de tests de este paquete usan Docker real. Aquí no, porque esta prueba reproduce una carrera del
+// DEMONIO de Docker que no se puede provocar a voluntad: `exec.inspect()` puede devolver `Running: false` un instante
 // antes de que `ExitCode` quede registrado, más probable con el demonio bajo carga (un runner de CI
 // compartido). Se simula esa secuencia exacta con un `exec.inspect()` falso.
 function fakeExec(inspectSequence: ReadonlyArray<{ Running: boolean; ExitCode: number | null }>) {
   let calls = 0;
   return {
     start: async () => {
-      const stream = new EventEmitter() as EventEmitter & {
-        write: () => boolean;
-        end: () => void;
-        destroy: () => void;
-      };
-      stream.write = () => true;
-      stream.end = () => {};
-      stream.destroy = () => {};
-      // Con un microtask, 'end' saldría antes de que execPlain llegara a escuchar (la propia función
-      // start es async y ya se resuelve mediante microtasks): con un macrotask, se espera a que el resto
-      // de la configuración síncrona (los listeners) termine primero.
-      setTimeout(() => stream.emit('end'), 0);
+      // Salida vacía que termina enseguida.
+      const stream = new PassThrough();
+      stream.end();
       return stream;
     },
     inspect: async () => {
@@ -40,6 +30,16 @@ function fakeDocker(inspectSequence: ReadonlyArray<{ Running: boolean; ExitCode:
   } as unknown as Docker;
 }
 
+it('si Docker no llega a lanzar la orden, los ficheros que se le pasaron se cierran', async () => {
+  const docker = {
+    getContainer: () => ({ exec: () => Promise.reject(new Error('socket hang up')) }),
+  } as unknown as Docker;
+  const [stdin, stdout] = [new PassThrough(), new PassThrough()];
+  await expect(execIn(docker, 'c', ['cat'], { stdin })).rejects.toThrow(/socket hang up/);
+  await expect(execIn(docker, 'c', ['cat'], { stdout })).rejects.toThrow(/socket hang up/);
+  expect([stdin.destroyed, stdout.destroyed]).toEqual([true, true]);
+});
+
 describe('exitCode (carrera del demonio: Running:false antes de que ExitCode se asiente)', () => {
   it('sigue esperando y devuelve el código real en vez de -1', async () => {
     const docker = fakeDocker([
@@ -52,7 +52,7 @@ describe('exitCode (carrera del demonio: Running:false antes de que ExitCode se 
   });
 
   it('si el ExitCode nunca se asienta, al agotar el plazo lo dice explícitamente (no inventa un código)', async () => {
-    // Sin stdin, execIn delega en execPlain, con su plazo fijo de 5 s (no en opts.timeoutMs). -1 es un
+    // El código de salida se espera 5 s como mucho desde que termina la salida. -1 es un
     // código de salida real (y el único con el que psql suele morir por señal): devolverlo también para
     // "Docker no ha dicho nada todavía" confundiría ambos casos, así que el plazo agotado lanza en vez de
     // devolver un código.

@@ -81,7 +81,7 @@ const envSchema = z.object({
   // Sin ella no se pueden configurar webhooks ni variables (los endpoints responden 503).
   MASTER_KEY: masterKeySchema('MASTER_KEY'),
   // Solo durante una rotación: la clave anterior, para descifrar lo que aún no se ha vuelto a cifrar
-  // (ver `pnpm --filter @launchpad/api keys:rotate` y docs/security.md).
+  // (con src/scripts/rotate-keys.ts; el procedimiento está en docs/security.md).
   MASTER_KEY_PREVIOUS: masterKeySchema('MASTER_KEY_PREVIOUS'),
   // Webhooks: peticiones por minuto con firma VÁLIDA por proyecto, y peticiones con firma inválida
   // (o proyecto inexistente) por IP. Son contadores separados: sin conocer el secreto de un proyecto
@@ -90,7 +90,7 @@ const envSchema = z.object({
   WEBHOOK_INVALID_IP_LIMIT_PER_MIN: z.coerce.number().int().min(1).max(10_000).default(30),
   // ── BD gestionada (Fase 7) ─────────────────────────────────────────────────
   // Copias (la API solo las lee, para descargarlas) y dumps subidos para importar (la API los escribe).
-  // Deben ser los mismos directorios que en el worker (ver docs/deploy.md).
+  // Deben ser los mismos directorios que en el worker.
   BACKUPS_DIR: z
     .string()
     .refine(isAbsolute, 'BACKUPS_DIR debe ser una ruta absoluta')

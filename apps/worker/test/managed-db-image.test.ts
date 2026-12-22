@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { DB_FLAVORS, MANAGED_DB_FLAVORS } from '@launchpad/shared';
 
 // Cierre de la Fase 7 (límite D del plan): el digest fijado de postgres debe ser el del ÍNDICE
-// multi-arch, no el de un manifiesto de una sola arquitectura, porque la imagen se usa tanto en el CI
-// x64 como en la VM de producción (ARM64, Oracle Ampere). Si alguien lo fija a un manifiesto amd64 por
-// error, el worker no arrancaría la BD en la VM: este test tiene que detectarlo.
+// multi-arch, no el de un manifiesto de una sola arquitectura, porque la imagen se usa en servidores x64 y
+// ARM64. Si alguien lo fija a un manifiesto amd64 por error, el worker no arrancaría la BD en un servidor
+// ARM64: este test tiene que detectarlo.
 
 interface Manifest {
   platform?: { architecture: string; os: string; variant?: string };

@@ -211,13 +211,13 @@ export function assertSafeSpec(spec: Docker.ContainerCreateOptions): void {
 }
 
 // ¿El usuario configurado en la imagen es root? Docker usa root si no hay USER. Variantes: "", "root",
-// "0", "root:root", "0:0", "root:0", "0:root", "00"... Solo cuenta la parte del usuario (antes de ":");
-// un grupo 0 con un usuario sin privilegios no da privilegios de root.
+// "0", "root:root", "0:0", "root:0", "0:root", "00", "+0" (Docker lo lee como 0)... Solo cuenta la parte del
+// usuario (antes de ":"); un grupo 0 con un usuario sin privilegios no da privilegios de root.
 export function isRootUser(user: string | undefined | null): boolean {
   const value = (user ?? '').trim();
   if (value === '') return true;
   const name = value.split(':')[0]!.trim().toLowerCase();
-  return name === '' || name === 'root' || /^0+$/.test(name);
+  return name === '' || name === 'root' || /^[+-]?0+$/.test(name);
 }
 
 // HEALTHCHECK a fijar según el tipo de comprobación:

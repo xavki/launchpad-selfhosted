@@ -1,14 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { LogPane, StreamStatus } from '@/components/log-viewer';
+import { formatTime } from '@/lib/format';
+import { useLogStream } from '@/lib/use-log-stream';
 
-// Piezas reutilizables de "en vivo" (Fase 6: métricas y logs de la app; cierre de la Fase 7: BD
-// gestionada). Un único visor de logs y un único minigráfico, parametrizados por la URL del SSE y el
-// texto de qué se oculta: el mecanismo (EventSource, reconexión al recibir `end`, 1000 líneas) es el
-// mismo para la app y para la BD.
-
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
-  return `${Math.round(bytes / 1024 / 1024)} MB`;
-}
+// Piezas "en vivo" comunes a la app, la BD gestionada y los servicios del servidor: minigráfico, tarjeta con
+// un dato y visor de logs en directo.
 
 // Minigráfico de una sola serie (un tono, sin leyenda: lo nombra el título de la tarjeta). Al pasar el
 // ratón muestra el valor y la hora del punto más cercano. Debajo, el valor actual como texto.
@@ -38,8 +34,10 @@ export function Sparkline({
   const active = hover === null ? null : points[hover];
   return (
     <div className="relative">
+      {/* El dibujo se estira a lo ancho de la tarjeta; vector-effect evita que se deforme el grosor. */}
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
         className="h-12 w-full text-sky-600 dark:text-sky-400"
         role="img"
         aria-label={`${label}: ${points.length} muestras de la última hora, actual ${format(points.at(-1)!.value)}`}
@@ -52,7 +50,14 @@ export function Sparkline({
           );
         }}
       >
-        <path d={path} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" />
+        <path
+          d={path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
         {active && hover !== null && (
           <>
             <line
@@ -63,21 +68,22 @@ export function Sparkline({
               className="stroke-muted-foreground"
               strokeWidth={1}
               strokeDasharray="2 2"
+              vectorEffect="non-scaling-stroke"
             />
-            <circle
-              cx={x(hover)}
-              cy={y(active.value)}
-              r={4}
-              fill="currentColor"
-              className="stroke-background"
-              strokeWidth={2}
+            {/* El punto es un trazo de longitud cero: un <circle> se deformaría al estirar el dibujo. */}
+            <path
+              d={`M${x(hover)},${y(active.value)}h0`}
+              stroke="currentColor"
+              strokeWidth={8}
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
             />
           </>
         )}
       </svg>
       {active && (
         <div className="bg-popover text-popover-foreground pointer-events-none absolute -top-7 right-0 rounded border px-2 py-0.5 text-xs shadow">
-          {format(active.value)} · {new Date(active.ts).toLocaleTimeString()}
+          {format(active.value)} · {formatTime(active.ts)}
         </div>
       )}
     </div>
@@ -91,7 +97,7 @@ export function Tile({
 }: {
   title: string;
   value: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="space-y-1 rounded-md border p-3">
@@ -102,56 +108,23 @@ export function Tile({
   );
 }
 
-// Visor de logs en directo por SSE. Si el servidor envía `end` (versión nueva, o la BD deja de estar
-// lista), se reconecta solo. Texto plano: React escapa el contenido. Se conservan las últimas 1000 líneas.
-export function LiveLogViewer({ url, hint }: { url: string; hint: string }) {
-  const [lines, setLines] = useState<string[]>([]);
-  const [state, setState] = useState<'connecting' | 'open' | 'reconnecting'>('connecting');
-  const ref = useRef<HTMLPreElement>(null);
-  const stick = useRef(true);
-
-  useEffect(() => {
-    let source: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const open = () => {
-      source = new EventSource(url);
-      source.onopen = () => setState('open');
-      source.addEventListener('line', (event) =>
-        setLines((previous) => [...previous, event.data].slice(-1000)),
-      );
-      source.addEventListener('end', () => {
-        source?.close();
-        setState('reconnecting');
-        retry = setTimeout(open, 2000);
-      });
-      source.onerror = () => setState('reconnecting');
-    };
-    open();
-    return () => {
-      clearTimeout(retry);
-      source?.close();
-    };
-  }, [url]);
-
-  useEffect(() => {
-    if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [lines]);
-
+// Visor de logs en directo. Texto plano: React escapa el contenido. Se conservan las últimas 1000 líneas.
+export function LiveLogViewer({ url, label, hint }: { url: string; label: string; hint: string }) {
+  const stream = useLogStream(url, { live: true, maxLines: 1000 });
+  const { lines } = stream;
   return (
     <div className="space-y-1">
-      <p className="text-muted-foreground text-xs">
-        {state === 'open' ? 'En directo' : 'Conectando…'} · {hint}
-      </p>
-      <pre
-        ref={ref}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-        }}
-        className="bg-muted h-64 overflow-auto rounded-md p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap"
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <StreamStatus stream={stream} ended="Desactivados" />
+        <span>· {hint}</span>
+      </div>
+      <LogPane
+        label={label}
+        lines={lines}
+        className="bg-muted h-64 rounded-md p-3 whitespace-pre-wrap"
       >
         {lines.length === 0 ? 'Esperando líneas del contenedor…' : lines.join('\n')}
-      </pre>
+      </LogPane>
     </div>
   );
 }

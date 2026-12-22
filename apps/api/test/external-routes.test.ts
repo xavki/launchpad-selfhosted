@@ -193,7 +193,7 @@ describe('validación', () => {
 describe('un subdominio es de un proyecto o de una ruta externa, nunca de los dos', () => {
   const project = (subdomain: string) => ({
     name: `p-${subdomain}`,
-    repoUrl: 'https://github.com/xavki/p',
+    repoUrl: 'https://github.com/usuario/p',
     subdomain,
   });
 

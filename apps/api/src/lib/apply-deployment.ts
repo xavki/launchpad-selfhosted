@@ -2,11 +2,13 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { deployment, type Db, type DeploymentRow } from '@launchpad/db';
 import { HttpError, uniqueViolationConstraint } from './errors';
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
 // Deploy que vuelve a ejecutar la imagen en marcha con el entorno ACTUAL (variables y, en la Fase 7, la
 // URL de la BD gestionada). Lo usan «Aplicar variables» y «Rotar contraseña» de la BD.
 // Devuelve null si el proyecto no tiene ninguna versión en marcha.
 export async function createApplyDeployment(
-  db: Db,
+  db: Db | Tx,
   projectId: string,
 ): Promise<DeploymentRow | null> {
   const [running] = await db

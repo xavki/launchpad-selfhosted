@@ -5,6 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import {
   databaseEvent,
+  describeError,
   managedDatabase,
   project,
   type Db,
@@ -33,6 +34,7 @@ import {
   assertOwned,
   connectToDbNetwork,
   dbNetworkName,
+  dbVolumeExists,
   ensureDbNetwork,
   ensureDbVolume,
   inspectContainer,
@@ -119,12 +121,13 @@ export async function psqlAdmin(
   container: string,
   script: string,
   database = 'postgres',
+  timeoutMs = 60_000,
 ): Promise<string> {
   const result = await execIn(
     docker,
     container,
     ['psql', '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', database],
-    { stdin: Readable.from([Buffer.from(script, 'utf8')]) },
+    { stdin: Readable.from([Buffer.from(script, 'utf8')]), timeoutMs },
   );
   if (result.code !== 0) {
     throw new ManagedDbError(
@@ -156,7 +159,7 @@ export async function waitDbReady(docker: Docker, container: string, timeoutMs =
       'postgres',
       '-c',
       "select current_setting('listen_addresses')",
-    ]).catch((error: unknown) => ({ code: -1, stdout: '', stderr: String(error) }));
+    ]).catch((error: unknown) => ({ code: -1, stdout: '', stderr: describeError(error) }));
     if (result.code === 0 && result.stdout.trim() === '*') return;
     last = result.stderr.trim();
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -271,6 +274,11 @@ async function ensureImage(docker: Docker, image: string) {
   );
 }
 
+// Quien cambia a la vez el proyecto y su BD bloquea primero el proyecto, igual que la API. Con el orden contrario,
+// una petición y un job podrían quedarse esperando el uno al otro, y Postgres cancelaría uno de los dos.
+const lockProject = (tx: Pick<Db, 'select'>, projectId: string) =>
+  tx.select({ id: project.id }).from(project).where(eq(project.id, projectId)).for('update');
+
 // Job `db-create`: contenedor, red, volumen, rol de la app. Deja la fila en `ready` o en `failed`.
 export async function createManagedDb(deps: ManagedDbDeps, projectId: string): Promise<string> {
   const { db, docker, dbConfig } = deps;
@@ -292,6 +300,7 @@ export async function createManagedDb(deps: ManagedDbDeps, projectId: string): P
     await ensureFlavorExtensions(docker, container, row.flavor);
     const version = await serverVersion(docker, container);
     await db.transaction(async (tx) => {
+      await lockProject(tx, projectId);
       const [ready] = await tx
         .update(managedDatabase)
         .set({ status: 'ready', error: null, pgVersion: version })
@@ -310,7 +319,9 @@ export async function createManagedDb(deps: ManagedDbDeps, projectId: string): P
     return 'ready';
   } catch (error) {
     const message =
-      error instanceof ManagedDbError ? error.message : `Error al crear la BD: ${String(error)}`;
+      error instanceof ManagedDbError
+        ? error.message
+        : `Error al crear la BD: ${describeError(error)}`;
     await db
       .update(managedDatabase)
       .set({ status: 'failed', error: message.slice(0, 1000) })
@@ -337,9 +348,13 @@ export async function removeManagedDbResources(
   return { container, volume, network };
 }
 
-// ¿Existe algo de la BD gestionada de este proyecto en Docker?
+// ¿Queda algo de la BD gestionada de este proyecto en Docker? El volumen cuenta aunque falte el contenedor:
+// es donde están los datos.
 export async function hasManagedDbResources(docker: Docker, projectId: string): Promise<boolean> {
-  return (await inspectContainer(docker, managedDbContainerName(projectId))) !== null;
+  return (
+    (await inspectContainer(docker, managedDbContainerName(projectId))) !== null ||
+    (await dbVolumeExists(docker, managedDbVolumeName(projectId)))
+  );
 }
 
 // Job `db-delete` (borrar solo la BD; el proyecto sigue). La API ya pidió la confirmación por nombre.
@@ -354,12 +369,16 @@ export async function deleteManagedDb(deps: ManagedDbDeps, projectId: string): P
   } catch (error) {
     await db
       .update(managedDatabase)
-      .set({ status: 'failed', error: `No se pudo borrar la BD: ${String(error)}`.slice(0, 1000) })
+      .set({
+        status: 'failed',
+        error: `No se pudo borrar la BD: ${describeError(error)}`.slice(0, 1000),
+      })
       .where(eq(managedDatabase.projectId, projectId));
-    await recordDbEvent(db, projectId, name, 'delete_failed', String(error).slice(0, 1000));
-    return `failed: ${String(error)}`;
+    await recordDbEvent(db, projectId, name, 'delete_failed', describeError(error).slice(0, 1000));
+    return `failed: ${describeError(error)}`;
   }
   await db.transaction(async (tx) => {
+    await lockProject(tx, projectId);
     await tx.delete(managedDatabase).where(eq(managedDatabase.projectId, projectId));
     // La app pierde la variable inyectada: «cambios sin aplicar» hasta el siguiente deploy o «Aplicar».
     if (row.inject) {
@@ -408,13 +427,16 @@ export { connectToDbNetwork, dbNetworkName };
 // ── Reconciliación ───────────────────────────────────────────────────────────
 
 // Una BD `ready` sin operación en curso debe tener su contenedor en marcha. Si falta (alguien lo borró),
-// se recrea sobre el MISMO volumen (los datos no se pierden) y se avisa. Nunca se borra nada aquí.
+// se recrea sobre el MISMO volumen (los datos no se pierden) y se avisa. Si tampoco hay volumen, se crea de
+// nuevo, vacía. Nunca se borra nada aquí.
 export async function reconcileManagedDb(
   deps: ManagedDbDeps,
   row: ManagedDatabaseRow,
   log: (message: string) => void,
 ): Promise<'ok' | 'fixed' | 'skipped'> {
   if (row.status !== 'ready' || row.operation !== null) return 'skipped';
+  if (!(await hasManagedDbResources(deps.docker, row.projectId)))
+    return recreateLost(deps, row, log);
   const result = await ensureDbContainer(deps, row);
   if (result === 'running') return 'ok';
   // Recreado o arrancado sobre su volumen: las extensiones siguen ahí, pero se asegura igualmente (Fase 9d).
@@ -433,6 +455,33 @@ export async function reconcileManagedDb(
         'Faltaba el contenedor de la base de datos (¿se borró a mano?): se ha recreado sobre su volumen, sin perder datos.',
     });
   }
+  return 'fixed';
+}
+
+// Ni contenedor ni volumen: los datos no están en este servidor (lo normal al recuperar Launchpad en uno
+// nuevo). Se crea otra vez, como el primer día (con el rol y la BD de la app), y se apunta la pérdida: el panel
+// pide restaurar una copia y, hasta entonces, las anteriores no se retiran (applyRetention).
+async function recreateLost(
+  deps: ManagedDbDeps,
+  row: ManagedDatabaseRow,
+  log: (message: string) => void,
+): Promise<'fixed'> {
+  await deps.db
+    .update(managedDatabase)
+    .set({ status: 'creating', dataLostAt: row.dataLostAt ?? new Date() })
+    .where(eq(managedDatabase.projectId, row.projectId));
+  const result = await createManagedDb(deps, row.projectId);
+  log(
+    `reconciliación: BD de ${row.projectId}: sin contenedor ni volumen, creada de nuevo: ${result}`,
+  );
+  await deps.alerter?.notify({
+    projectId: row.projectId,
+    kind: 'db_down',
+    message:
+      result === 'ready'
+        ? 'Los datos de la base de datos no están en este servidor (falta su volumen): se ha creado de nuevo, VACÍA. Restaura una copia desde el panel.'
+        : `Los datos de la base de datos no están en este servidor (falta su volumen) y no se ha podido crear de nuevo: ${result}`,
+  });
   return 'fixed';
 }
 

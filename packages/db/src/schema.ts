@@ -402,6 +402,16 @@ export const managedDatabase = pgTable(
     envName: varchar('env_name', { length: 128 }).notNull().default('DATABASE_URL'),
     cpus: doublePrecision('cpus').notNull(),
     memoryMb: integer('memory_mb').notNull(),
+    // Copia previa que deshace la restauración o importación en curso. Se apunta JUSTO ANTES de vaciar la BD
+    // y se quita al terminar: si el worker muere en medio, al arrancar sabe que la BD pudo quedar vacía y qué
+    // copia hay que volver a cargar. null = no hay nada que deshacer.
+    undoBackupId: uuid('undo_backup_id').references(() => databaseBackup.id, {
+      onDelete: 'set null',
+    }),
+    // La BD se quedó sin sus datos: faltaba su volumen (p. ej., un servidor nuevo) y se volvió a crear VACÍA, o
+    // no se pudo deshacer una restauración fallida. Se quita al restaurar o importar una copia; hasta entonces no
+    // se retiran las copias anteriores a esta fecha.
+    dataLostAt: timestamp('data_lost_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [

@@ -10,10 +10,10 @@ export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Subdominios que no se pueden asignar a una app porque los usa (o podría usar) la plataforma.
 // `launchpad` es el panel: si una app pudiera quedárselo, secuestraría el login del administrador.
 // La misma lista está como CHECK en la BD. Se pueden reservar más con RESERVED_SUBDOMAINS (env),
-// por ejemplo los de servicios que ya existen en la VM (n8n, nebula...).
+// por ejemplo los de servicios que ya existen en la VM (n8n, grafana...).
 export const RESERVED_SUBDOMAINS = ['www', 'api', 'admin', 'launchpad', 'mail', 'caddy'] as const;
 
-// Lista extra de la variable de entorno RESERVED_SUBDOMAINS ("n8n,nebula"). Ignora huecos.
+// Lista extra de la variable de entorno RESERVED_SUBDOMAINS ("n8n,grafana"). Ignora huecos.
 export function parseReservedList(raw: string | undefined): string[] {
   return (raw ?? '')
     .split(',')
@@ -57,7 +57,11 @@ export const repoUrlSchema = z
 
 export const branchSchema = z.string().trim().regex(BRANCH_REGEX, 'Nombre de rama inválido');
 
-export const portSchema = z.int('El puerto debe ser un entero').min(1).max(65535);
+const PORT_RANGE = 'El puerto debe estar entre 1 y 65535';
+export const portSchema = z
+  .int('El puerto debe ser un entero')
+  .min(1, PORT_RANGE)
+  .max(65535, PORT_RANGE);
 
 // Ruta que se consulta para saber si la app está lista (healthcheck HTTP). Se pasa a wget como un
 // único argumento (sin shell), pero aun así se limita a caracteres de URL sin espacios ni comillas.
@@ -85,10 +89,11 @@ export const releaseCommandSchema = z
   .refine((args) => args.join('').length <= 4096, 'El comando es demasiado largo (máx. 4096)');
 
 export const RELEASE_TIMEOUT_DEFAULT = 300;
+const RELEASE_TIMEOUT_RANGE = 'El tiempo máximo debe estar entre 10 y 1800 segundos';
 export const releaseTimeoutSchema = z
-  .int('El timeout debe ser un número entero de segundos')
-  .min(10)
-  .max(1800);
+  .int('El tiempo máximo debe ser un número entero de segundos')
+  .min(10, RELEASE_TIMEOUT_RANGE)
+  .max(1800, RELEASE_TIMEOUT_RANGE);
 
 // Límites por proyecto (Fase 9). Rango general; el worker los compara además con los topes de la VM
 // (APP_MAX_CPUS, APP_MAX_MEMORY_MB). null = los límites por defecto del worker.

@@ -1,100 +1,71 @@
-import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
 import type { Project } from '@launchpad/shared';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { api, errorMessage } from '@/lib/api';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { api } from '@/lib/api';
 
 interface Props {
   project: Project | null;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
 }
 
-export function DeleteProjectDialog({ project, onOpenChange }: Props) {
+export function DeleteProjectDialog({ project, onClose }: Props) {
   const queryClient = useQueryClient();
-  const [typed, setTyped] = useState('');
-  const [finalBackup, setFinalBackup] = useState(true);
-  const needsConfirm = project?.hasDatabase === true;
   const remove = useMutation({
-    mutationFn: (id: string) =>
-      api.deleteProject(id, needsConfirm ? { confirmName: typed, finalBackup } : undefined),
+    mutationFn: (input: { id: string; confirm?: { confirmName: string; finalBackup: boolean } }) =>
+      api.deleteProject(input.id, input.confirm),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
-      onOpenChange(false);
+      // La copia final de su BD pasa a la lista de copias de proyectos borrados.
+      void queryClient.invalidateQueries({ queryKey: ['database-orphans'] });
+      onClose();
     },
   });
 
+  const hasDatabase = project?.hasDatabase === true;
+  const deployed = project !== null && project.runtime !== 'none';
+  // El nombre se pide si se pierden datos o se corta una web en marcha.
+  const askName = hasDatabase || project?.runtime === 'running';
+
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={project !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          remove.reset();
-          setTyped('');
-        }
-        onOpenChange(open);
-      }}
+      onClose={onClose}
+      title={`¿Borrar el proyecto ${project?.name}?`}
+      confirmLabel="Borrar"
+      destructive
+      nameToType={askName ? project?.name : undefined}
+      option={
+        hasDatabase
+          ? {
+              label:
+                'Hacer una copia final de la base de datos (se conserva 30 días). Si falla, sus datos no se borran.',
+              initial: true,
+            }
+          : undefined
+      }
+      action={remove}
+      onConfirm={({ typed, checked }) =>
+        project &&
+        remove.mutate({
+          id: project.id,
+          ...(hasDatabase ? { confirm: { confirmName: typed, finalBackup: checked } } : {}),
+        })
+      }
     >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>¿Borrar el proyecto {project?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Esta acción no se puede deshacer. Se eliminará la configuración del proyecto.
-            {needsConfirm && (
-              <>
-                {' '}
-                <strong>También se borrará su base de datos con todos sus datos.</strong> Escribe el
-                nombre del proyecto (<code>{project?.name}</code>) para confirmarlo.
-              </>
-            )}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {needsConfirm && (
-          <>
-            <Input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              aria-label="Nombre del proyecto"
-            />
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={finalBackup}
-                onChange={(e) => setFinalBackup(e.target.checked)}
-              />
-              Hacer una copia final de la base de datos (se conserva 30 días). Si falla, sus datos
-              no se borran.
-            </label>
-          </>
-        )}
-        {remove.isError && (
-          <p role="alert" className="text-destructive text-sm">
-            {errorMessage(remove.error)}
-          </p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          {/* Botón normal (no AlertDialogAction) para que el diálogo no se cierre antes de que termine el borrado. */}
-          <Button
-            variant="destructive"
-            disabled={remove.isPending || (needsConfirm && typed !== project?.name)}
-            onClick={() => project && remove.mutate(project.id)}
-          >
-            {remove.isPending && <Loader2 className="animate-spin" />}
-            Borrar
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      {deployed && (
+        <p>
+          <strong className="break-all">{project.url}</strong> dejará de responder.
+        </p>
+      )}
+      <p>
+        Se borran su configuración, sus variables de entorno, el webhook y el historial de deploys
+        con sus logs. No se puede deshacer.
+      </p>
+      {hasDatabase && (
+        <p>
+          <strong>También se borra su base de datos con todos sus datos.</strong>
+        </p>
+      )}
+    </ConfirmDialog>
   );
 }

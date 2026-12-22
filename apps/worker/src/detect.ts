@@ -21,7 +21,7 @@ export class DetectionError extends Error {}
 
 // ¿Existe como fichero normal? Los enlaces simbólicos no cuentan: un package.json que apunte a
 // /etc/passwd no debe leerse desde el worker.
-async function isRegularFile(path: string): Promise<boolean> {
+export async function isRegularFile(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isFile();
   } catch {

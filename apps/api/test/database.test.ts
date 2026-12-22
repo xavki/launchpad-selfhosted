@@ -65,7 +65,7 @@ function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT', url: string, 
 async function newProject(name = 'nebula') {
   const res = await call('POST', '/api/projects', {
     name,
-    repoUrl: 'https://github.com/xavki/nebula',
+    repoUrl: 'https://github.com/usuario/nebula',
     subdomain: name,
   });
   expect(res.statusCode).toBe(201);
@@ -78,6 +78,20 @@ async function dbRow(projectId: string) {
     .from(managedDatabase)
     .where(eq(managedDatabase.projectId, projectId));
   return row;
+}
+
+// Ejecuta algo con la cola caída (Redis no responde).
+async function withoutQueue<T>(run: () => Promise<T>): Promise<T> {
+  const original = { ...queue };
+  const down = async () => {
+    throw new Error('Redis caído');
+  };
+  Object.assign(queue, { enqueueDb: down, enqueueOperation: down, enqueueCleanup: down });
+  try {
+    return await run();
+  } finally {
+    Object.assign(queue, original);
+  }
 }
 
 async function markReady(projectId: string) {
@@ -154,6 +168,61 @@ describe('crear', () => {
     } finally {
       queue.enqueueDb = original;
     }
+  });
+});
+
+describe('reintentar la creación', () => {
+  async function failedDb() {
+    const proj = await newProject();
+    await call('POST', `/api/projects/${proj.id}/database`, {});
+    await ctx.db
+      .update(managedDatabase)
+      .set({ status: 'failed', error: 'No arrancó' })
+      .where(eq(managedDatabase.projectId, proj.id));
+    jobs.length = 0;
+    return proj;
+  }
+
+  it('si la cola falla: 503 y vuelve a «failed» con su error, así que se puede reintentar', async () => {
+    const proj = await failedDb();
+    const retry = () => call('POST', `/api/projects/${proj.id}/database/retry`);
+    expect((await withoutQueue(retry)).statusCode).toBe(503);
+    expect(await dbRow(proj.id)).toMatchObject({ status: 'failed', error: 'No arrancó' });
+    expect((await retry()).statusCode).toBe(202);
+    expect(await dbRow(proj.id)).toMatchObject({ status: 'creating', error: null });
+    expect(jobs).toEqual([{ kind: 'db-create', projectId: proj.id }]);
+  });
+
+  it('dos a la vez: solo una la encola', async () => {
+    const proj = await failedDb();
+    const retry = () => call('POST', `/api/projects/${proj.id}/database/retry`);
+    const codes = (await Promise.all([retry(), retry(), retry()])).map((r) => r.statusCode);
+    expect(codes.sort()).toEqual([202, 409, 409]);
+    expect(jobs).toHaveLength(1);
+  });
+});
+
+describe('sin sesión', () => {
+  it('401 sin llegar a leer el cuerpo: da igual que sea enorme o que no sea JSON', async () => {
+    const id = crypto.randomUUID();
+    for (const url of [`/api/projects/${id}/database`, `/api/projects/${id}/database/upgrade`]) {
+      for (const payload of ['{mal', `"${'x'.repeat(70 * 1024)}"`]) {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url,
+          headers: { 'content-type': 'application/json' },
+          payload,
+        });
+        expect(res.statusCode, `${url} ${payload.length}`).toBe(401);
+      }
+    }
+    const orphan = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/database-backups/${id}`,
+      headers: { 'content-type': 'application/json' },
+      payload: '{mal',
+    });
+    expect(orphan.statusCode).toBe(401);
   });
 });
 
@@ -288,7 +357,27 @@ describe('borrar con confirmación', () => {
       ).statusCode,
     ).toBe(202);
     expect((await dbRow(proj.id))!.status).toBe('deleting');
-    expect(jobs).toEqual([{ kind: 'db-delete', projectId: proj.id, finalBackup: false }]);
+    expect(jobs).toEqual([
+      { kind: 'db-delete', projectId: proj.id, finalBackup: false, wasFailed: false },
+    ]);
+  });
+
+  it('borrar una BD averiada avisa al worker de que ya lo estaba (si la copia final falla, no pasa a «lista»)', async () => {
+    const proj = await newProject();
+    await call('POST', `/api/projects/${proj.id}/database`, {});
+    await ctx.db
+      .update(managedDatabase)
+      .set({ status: 'failed' })
+      .where(eq(managedDatabase.projectId, proj.id));
+    jobs.length = 0;
+    const res = await call('DELETE', `/api/projects/${proj.id}/database`, {
+      confirmName: 'nebula',
+      finalBackup: true,
+    });
+    expect(res.statusCode).toBe(202);
+    expect(jobs).toEqual([
+      { kind: 'db-delete', projectId: proj.id, finalBackup: true, wasFailed: true },
+    ]);
   });
 
   it('borrar un proyecto CON BD exige escribir su nombre; sin BD, no', async () => {
@@ -317,6 +406,59 @@ describe('borrar con confirmación', () => {
 
     const plain = await newProject('sin-bd');
     expect((await call('DELETE', `/api/projects/${plain.id}`)).statusCode).toBe(204);
+  });
+});
+
+describe('borrar el proyecto con la cola caída', () => {
+  it('503 y no se borra nada: ni un proyecto con BD (se perdería la copia final) ni uno sin ella', async () => {
+    const proj = await newProject();
+    await call('POST', `/api/projects/${proj.id}/database`, {});
+    await markReady(proj.id);
+    const plain = await newProject('sin-bd');
+    jobs.length = 0;
+    const confirm = { confirmName: 'nebula', finalBackup: true };
+    const remove = () => call('DELETE', `/api/projects/${proj.id}`, confirm);
+    const removePlain = () => call('DELETE', `/api/projects/${plain.id}`);
+    for (const request of [remove, removePlain]) {
+      const res = await withoutQueue(request);
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toMatchObject({ error: 'QUEUE_UNAVAILABLE' });
+    }
+    expect(await ctx.db.select().from(project)).toHaveLength(2);
+    expect(await dbRow(proj.id)).toMatchObject({ status: 'ready', operation: null });
+
+    // Con la cola de vuelta se puede repetir.
+    expect((await remove()).statusCode).toBe(204);
+    expect((await removePlain()).statusCode).toBe(204);
+    expect(await ctx.db.select().from(project)).toEqual([]);
+    expect(jobs).toEqual([
+      { kind: 'cleanup', projectId: proj.id, finalBackup: true, projectName: 'nebula' },
+      { kind: 'cleanup', projectId: plain.id },
+    ]);
+  });
+});
+
+describe('dos operaciones a la vez sobre la BD: solo se acepta una', () => {
+  it.each([
+    ['rotar', 'rotar'],
+    ['rotar', 'copiar'],
+    ['rotar', 'borrar'],
+    ['borrar', 'borrar'],
+    ['borrar', 'copiar'],
+  ] as const)('%s y %s', async (a, b) => {
+    const proj = await newProject();
+    await call('POST', `/api/projects/${proj.id}/database`, {});
+    await markReady(proj.id);
+    jobs.length = 0;
+    const url = `/api/projects/${proj.id}/database`;
+    const actions = {
+      rotar: () => call('POST', `${url}/rotate-password`),
+      copiar: () => call('POST', `${url}/backups`),
+      borrar: () => call('DELETE', url, { confirmName: 'nebula', finalBackup: false }),
+    };
+    const codes = (await Promise.all([actions[a](), actions[b]()])).map((r) => r.statusCode);
+    expect(codes.sort()).toEqual([202, 409]);
+    expect(jobs).toHaveLength(1);
   });
 });
 
@@ -362,6 +504,22 @@ describe('rotar la contraseña', () => {
     expect(jobs).toEqual([{ kind: 'db-rotate', projectId: proj.id, deploymentId }]);
     const [apply] = await ctx.db.select().from(deployment).where(eq(deployment.id, deploymentId));
     expect(apply).toMatchObject({ status: 'queued', imageTag: running!.imageTag, trigger: 'env' });
+  });
+
+  it('con un deploy en curso → 409, y la contraseña y la operación se quedan como estaban', async () => {
+    const proj = await newProject();
+    await call('POST', `/api/projects/${proj.id}/database`, {});
+    await markReady(proj.id);
+    const base = { projectId: proj.id, branch: 'main', port: 3000 };
+    await ctx.db.insert(deployment).values([
+      { ...base, status: 'running', imageTag: 'launchpad/x:y' },
+      { ...base, status: 'building' },
+    ]);
+    const before = (await dbRow(proj.id))!.appPasswordEnc;
+    const res = await call('POST', `/api/projects/${proj.id}/database/rotate-password`);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: 'DEPLOY_IN_PROGRESS' });
+    expect(await dbRow(proj.id)).toMatchObject({ operation: null, appPasswordEnc: before });
   });
 
   it('si la cola falla: la contraseña guardada vuelve a la de antes y el deploy preparado queda fallido', async () => {

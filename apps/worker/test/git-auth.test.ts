@@ -70,7 +70,7 @@ describe('token de GitHub con git real', () => {
   it('llega al host configurado y NO se reenvía tras una redirección a otro host', async () => {
     seen.origin.length = 0;
     seen.other.length = 0;
-    const { output } = await lsRemote(`${originUrl}xavki/privado.git`, originUrl);
+    const { output } = await lsRemote(`${originUrl}usuario/privado.git`, originUrl);
     expect(seen.origin[0]).toBe(EXPECTED);
     expect(seen.other.length).toBeGreaterThan(0);
     expect(seen.other.every((h) => h === null)).toBe(true);
@@ -81,7 +81,7 @@ describe('token de GitHub con git real', () => {
 
   it('a una URL fuera del prefijo configurado no se le manda la cabecera', async () => {
     seen.other.length = 0;
-    await lsRemote(`${otherUrl}xavki/privado.git`, originUrl);
+    await lsRemote(`${otherUrl}usuario/privado.git`, originUrl);
     expect(seen.other.length).toBeGreaterThan(0);
     expect(seen.other.every((h) => h === null)).toBe(true);
   });
@@ -89,8 +89,8 @@ describe('token de GitHub con git real', () => {
   it('en producción el prefijo es https://github.com/ y el token no va en los argumentos', () => {
     expect(GITHUB_PREFIX).toBe('https://github.com/');
     expect(gitAuthEnv(TOKEN).GIT_CONFIG_KEY_0).toBe('http.https://github.com/.extraHeader');
-    expect(cloneArgs('https://github.com/xavki/privado', 'main', '/tmp/x').join(' ')).not.toContain(
-      TOKEN,
-    );
+    expect(
+      cloneArgs('https://github.com/usuario/privado', 'main', '/tmp/x').join(' '),
+    ).not.toContain(TOKEN);
   });
 });

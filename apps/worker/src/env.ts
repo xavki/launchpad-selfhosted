@@ -62,8 +62,8 @@ const envSchema = z.object({
   APP_CPUS: z.coerce.number().min(0.05).max(64).default(0.5),
   APP_MEMORY_MB: z.coerce.number().int().min(32).max(262_144).default(512),
   APP_PIDS_LIMIT: z.coerce.number().int().min(16).max(65_536).default(256),
-  // Topes de la VM para los límites propios de un proyecto (Fase 9). La VM de producción tiene 4 núcleos y
-  // 23 GB compartidos con otros servicios: ningún proyecto pasa de 2 CPU ni de 2 GB.
+  // Topes para los límites propios de un proyecto: ninguno pasa de ahí, se pida lo que se pida en el panel. Por
+  // defecto, 2 CPU y 2 GB, porque el servidor suele compartirse con otros servicios.
   APP_MAX_CPUS: z.coerce.number().min(0.1).max(64).default(2),
   APP_MAX_MEMORY_MB: z.coerce.number().int().min(64).max(262_144).default(2048),
   // Rango del que se reparte una /24 a cada red de proyecto. Fijarlo permite reglas de firewall
@@ -155,7 +155,7 @@ const envSchema = z.object({
   DB_PIDS_LIMIT: z.coerce.number().int().min(32).max(65_536).default(256),
   // Copias de seguridad (el worker escribe; la API solo lee, para las descargas) y dumps subidos para
   // importar (la API escribe; el worker los lee y los borra al terminar). Rutas absolutas. En desarrollo,
-  // API y worker comparten máquina y estos valores por defecto; en producción, volúmenes (docs/deploy.md).
+  // API y worker comparten máquina y estos valores por defecto; en producción, volúmenes compartidos.
   BACKUPS_DIR: z
     .string()
     .refine(isAbsolute, 'BACKUPS_DIR debe ser una ruta absoluta')

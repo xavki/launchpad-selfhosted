@@ -130,17 +130,24 @@ export const DB_QUEUE = 'db';
 
 export type DbJobData =
   | { kind: 'db-create'; projectId: string }
-  | { kind: 'db-delete'; projectId: string; finalBackup: boolean }
+  // wasFailed: ya estaba averiada. Si la copia final falla, vuelve a ese estado.
+  | { kind: 'db-delete'; projectId: string; finalBackup: boolean; wasFailed?: boolean }
   | { kind: 'db-rotate'; projectId: string; deploymentId: string | null }
   | { kind: 'db-backup'; projectId: string; backupId: string }
   | { kind: 'db-restore'; projectId: string; backupId: string }
-  | { kind: 'db-import'; projectId: string; importId: string; format: 'custom' | 'plain' }
+  | { kind: 'db-import'; projectId: string; importId: string }
   | { kind: 'db-upgrade'; projectId: string }
-  | { kind: 'db-backup-all' };
+  // onlyMissing: solo las BD que se quedaron sin su copia diaria.
+  | { kind: 'db-backup-all'; onlyMissing?: boolean };
 
 export const dbJobDataSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('db-create'), projectId: z.uuid() }),
-  z.object({ kind: z.literal('db-delete'), projectId: z.uuid(), finalBackup: z.boolean() }),
+  z.object({
+    kind: z.literal('db-delete'),
+    projectId: z.uuid(),
+    finalBackup: z.boolean(),
+    wasFailed: z.boolean().optional(),
+  }),
   z.object({
     kind: z.literal('db-rotate'),
     projectId: z.uuid(),
@@ -148,14 +155,9 @@ export const dbJobDataSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('db-backup'), projectId: z.uuid(), backupId: z.uuid() }),
   z.object({ kind: z.literal('db-restore'), projectId: z.uuid(), backupId: z.uuid() }),
-  z.object({
-    kind: z.literal('db-import'),
-    projectId: z.uuid(),
-    importId: z.uuid(),
-    format: z.enum(['custom', 'plain']),
-  }),
+  z.object({ kind: z.literal('db-import'), projectId: z.uuid(), importId: z.uuid() }),
   z.object({ kind: z.literal('db-upgrade'), projectId: z.uuid() }),
-  z.object({ kind: z.literal('db-backup-all') }),
+  z.object({ kind: z.literal('db-backup-all'), onlyMissing: z.boolean().optional() }),
 ]);
 export const DB_STATUS_INTERVAL_SECONDS = 60;
 export function dbStatusKey(projectId: string): string {
@@ -281,6 +283,9 @@ export interface ManagedDatabaseInfo {
   cpus: number;
   memoryMb: number;
   createdAt: string;
+  // Cuándo se quedó sin sus datos (volumen perdido, o una restauración fallida que no se pudo deshacer). null al
+  // restaurar o importar una copia.
+  dataLostAt: string | null;
   sample: DatabaseStatusSample | null;
 }
 
@@ -313,7 +318,7 @@ export function pgMajor(version: string | null | undefined): number | null {
   return match ? Number(match[1]) : null;
 }
 
-// Cabecera de un dump: en formato custom, la salida de `pg_restore --list`; en SQL plano, sus comentarios.
+// Versiones de un dump, de la salida de `pg_restore --list`.
 export function dumpVersions(text: string): { from: number | null; by: number | null } {
   const from = /Dumped from database version:?\s+(\d+)/.exec(text);
   const by = /Dumped by pg_dump version:?\s+(\d+)/.exec(text);
@@ -338,11 +343,10 @@ export function dumpVersionIssue(
 }
 
 export const DUMP_FORMAT_ADVICE =
-  'Genera el dump en formato custom: pg_dump -Fc --no-owner --no-acl -d <bd> > copia.dump ' +
-  '(o, en SQL plano, pg_dump --no-owner --no-acl).';
+  'Genera el dump en el formato propio de pg_dump: pg_dump -Fc --no-owner --no-acl -d <bd> > copia.dump';
 
-// Si la importación falla por órdenes que exigen superusuario o cambiar de dueño (típico de un SQL plano
-// sin --no-owner), el mensaje explica cómo generar el dump correctamente.
+// Si la importación falla por órdenes que exigen superusuario o cambiar de dueño, el mensaje explica cómo
+// generar el dump correctamente.
 export function restoreErrorHint(stderr: string): string | null {
   // Fase 9d: el dump usa pgvector y la BD es del tipo sin pgvector (antes que la pista genérica).
   if (

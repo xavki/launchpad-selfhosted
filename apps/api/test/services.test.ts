@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { serviceLogAudit } from '@launchpad/db';
+import { serviceLogAudit, session } from '@launchpad/db';
 import {
   serviceLogStreamKey,
   SERVICES_DISK_KEY,
@@ -189,6 +189,15 @@ describe('logs por SSE', () => {
     await client.ended;
     expect(client.events.at(-1)?.event).toBe('end');
   });
+
+  it('SEGURIDAD: se cortan cuando la sesión deja de valer', async () => {
+    await optin('nebula-db-1', { acknowledge: true });
+    const client = await openSse(`${baseUrl}/api/services/nebula-db-1/logs`, { cookie });
+    expect(client.status).toBe(200);
+    await ctx.db.delete(session);
+    await client.ended;
+    expect(client.events.map((e) => e.event)).not.toContain('end');
+  }, 5000);
 });
 
 describe('solo lectura', () => {

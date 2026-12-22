@@ -41,7 +41,7 @@ async function exec(docker: Docker, container: string, cmd: string[]) {
   return demux(Buffer.concat(chunks)).trim();
 }
 
-// Dockerfile multi-stage como el de Nebula: la web NO es la última etapa.
+// Dockerfile multi-stage en el que la web NO es la última etapa.
 const SERVE = 'CMD ["sh", "-c", "exec httpd -f -p \\"$PORT\\" -h /www"]';
 export function multiStage(extra: Record<string, string> = {}): Record<string, string> {
   return {
@@ -236,7 +236,7 @@ describe('release command con Docker real', () => {
     const v2 = await ctx.deploy(proj.id, fixtureClone(multiStage()));
     expect(v2.status).toBe('failed');
     expect(v2.dep.error).toBe(
-      'El release command falló (código 3): no se arranca la versión nueva y la anterior sigue sirviendo',
+      'El release command falló (código 3): no se arranca la versión nueva. Si había una anterior, se mantiene',
     );
     expect(v2.dep).toMatchObject({ releaseStatus: 'failed', releaseExitCode: 3 });
     expect(v2.dep.log).toContain('la migración falla');
@@ -266,7 +266,7 @@ describe('release command con Docker real', () => {
     expect(status).toBe('failed');
     expect(Date.now() - started).toBeLessThan(55_000);
     expect(dep.error).toBe(
-      'El release command superó el tiempo máximo (10 s): no se arranca la versión nueva y la anterior sigue sirviendo',
+      'El release command superó el tiempo máximo (10 s): no se arranca la versión nueva. Si había una anterior, se mantiene',
     );
     expect(dep).toMatchObject({ releaseStatus: 'timeout', releaseExitCode: null });
     expect(await leftoverReleaseContainers(proj.id)).toBe(0);
@@ -346,16 +346,16 @@ describe('límites por proyecto (sin Docker)', () => {
     });
   });
 
-  it('por encima de los topes de la VM, error claro (el worker no se fía de la BD)', () => {
+  it('por encima de los topes del servidor, error claro (el worker no se fía de la BD)', () => {
     expect(() => resolveLimits({ cpus: 3, memoryMb: null }, config)).toThrow(RuntimeError);
     expect(() => resolveLimits({ cpus: null, memoryMb: 4096 }, config)).toThrow(
-      'Los límites del proyecto (CPU 0.5, RAM 4096 MB) superan los topes de la VM (APP_MAX_CPUS=2, APP_MAX_MEMORY_MB=2048)',
+      'Los límites del proyecto (CPU 0.5, RAM 4096 MB) superan los topes del servidor (APP_MAX_CPUS=2, APP_MAX_MEMORY_MB=2048)',
     );
   });
 });
 
 describe('límites y estrategia con Docker real', () => {
-  it('la app y su release usan los límites del proyecto (768 MB como Nebula) y el deploy los guarda', async () => {
+  it('la app y su release usan los límites del proyecto (768 MB) y el deploy los guarda', async () => {
     const proj = await ctx.newProject({
       buildTarget: 'web',
       cpus: 0.75,
@@ -379,11 +379,11 @@ describe('límites y estrategia con Docker real', () => {
     expect(dep.log).toContain('(CPU 0.75, RAM 768 MB, 128 procesos');
   }, 240_000);
 
-  it('unos límites por encima de los topes de la VM no arrancan nada', async () => {
+  it('unos límites por encima de los topes del servidor no arrancan nada', async () => {
     const proj = await ctx.newProject({ buildTarget: 'web', memoryMb: 4096 });
     const { dep, status } = await ctx.deploy(proj.id, fixtureClone(multiStage()));
     expect(status).toBe('failed');
-    expect(dep.error).toContain('superan los topes de la VM');
+    expect(dep.error).toContain('superan los topes del servidor');
     expect(
       await ctx.docker
         .getContainer(appContainerName(dep.id))
@@ -435,6 +435,8 @@ describe('límites y estrategia con Docker real', () => {
     });
     const v2 = await ctx.deploy(proj.id, fixtureClone(multiStage()));
     expect(v2.status).toBe('failed');
+    // Ha estado parada durante el release: no se puede decir que siguiera sirviendo.
+    expect(v2.dep.error).not.toContain('sigue sirviendo');
     expect(v2.dep.log).toContain(
       `Versión anterior ${appContainerName(v1.dep.id)} arrancada de nuevo`,
     );

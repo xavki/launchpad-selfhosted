@@ -119,7 +119,7 @@ async function startUpstream() {
     HostConfig: { CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges:true'] },
   });
   await container.start();
-  // Como hará el compose de Nebula: se une a la red externa que creó el worker.
+  // Como hace el compose del servicio de destino: se une a la red externa que creó el worker.
   await ctx.docker.getNetwork(NET).connect({ Container: container.id });
   await new Promise((resolve) => setTimeout(resolve, 1000));
 }

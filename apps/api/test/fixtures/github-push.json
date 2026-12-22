@@ -6,7 +6,7 @@
   "created": false,
   "deleted": false,
   "forced": false,
-  "compare": "https://github.com/xavki/app/compare/6113728f27ae...0d1a26e67d8f",
+  "compare": "https://github.com/usuario/app/compare/6113728f27ae...0d1a26e67d8f",
   "commits": [
     {
       "id": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
@@ -14,11 +14,11 @@
       "distinct": true,
       "message": "Update README.md",
       "timestamp": "2026-11-26T08:00:00+01:00",
-      "url": "https://github.com/xavki/app/commit/0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+      "url": "https://github.com/usuario/app/commit/0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
       "author": {
-        "name": "Xavi Martinez",
-        "email": "163552952+xavki@users.noreply.github.com",
-        "username": "xavki"
+        "name": "Persona Ejemplo",
+        "email": "1000001+usuario@users.noreply.github.com",
+        "username": "usuario"
       },
       "committer": { "name": "GitHub", "email": "noreply@github.com", "username": "web-flow" },
       "added": [],
@@ -32,27 +32,27 @@
     "distinct": true,
     "message": "Update README.md",
     "timestamp": "2026-11-26T08:00:00+01:00",
-    "url": "https://github.com/xavki/app/commit/0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+    "url": "https://github.com/usuario/app/commit/0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
     "author": {
-      "name": "Xavi Martinez",
-      "email": "163552952+xavki@users.noreply.github.com",
-      "username": "xavki"
+      "name": "Persona Ejemplo",
+      "email": "1000001+usuario@users.noreply.github.com",
+      "username": "usuario"
     },
     "committer": { "name": "GitHub", "email": "noreply@github.com", "username": "web-flow" },
     "added": [],
     "removed": [],
     "modified": ["README.md"]
   },
-  "pusher": { "name": "xavki", "email": "163552952+xavki@users.noreply.github.com" },
+  "pusher": { "name": "usuario", "email": "1000001+usuario@users.noreply.github.com" },
   "repository": {
     "id": 123456789,
     "node_id": "R_kgDOAAAAAA",
     "name": "app",
-    "full_name": "xavki/app",
+    "full_name": "usuario/app",
     "private": false,
-    "html_url": "https://github.com/xavki/app",
+    "html_url": "https://github.com/usuario/app",
     "default_branch": "main",
-    "owner": { "login": "xavki", "id": 163552952, "type": "User" }
+    "owner": { "login": "usuario", "id": 1000001, "type": "User" }
   },
-  "sender": { "login": "xavki", "id": 163552952, "type": "User" }
+  "sender": { "login": "usuario", "id": 1000001, "type": "User" }
 }

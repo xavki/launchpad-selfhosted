@@ -1,7 +1,7 @@
 import type Docker from 'dockerode';
 import { and, eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { deployment, managedDatabase, type Db } from '@launchpad/db';
+import { deployment, describeError, managedDatabase, type Db } from '@launchpad/db';
 import {
   describeExit,
   managedDbContainerName,
@@ -120,7 +120,7 @@ export class ContainerWatcher {
             continue;
           }
           void this.handle(event).catch((error: unknown) =>
-            this.deps.log(`evento de Docker no procesado: ${String(error)}`),
+            this.deps.log(`evento de Docker no procesado: ${describeError(error)}`),
           );
         }
       });
@@ -133,7 +133,7 @@ export class ContainerWatcher {
       stream.on('error', reconnect);
     } catch (error) {
       this.deps.log(
-        `no se pudo escuchar los eventos de Docker: ${String(error)}; reintento en 5 s`,
+        `no se pudo escuchar los eventos de Docker: ${describeError(error)}; reintento en 5 s`,
       );
       if (!this.stopped) setTimeout(() => void this.connect(), 5000);
     }

@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { deployment, project, webhookDelivery } from '@launchpad/db';
 import {
@@ -12,14 +12,16 @@ import {
 } from '@launchpad/shared';
 import { decrypt, encrypt, webhookSecretAad } from '@launchpad/shared/crypto';
 import { keyringFromEnv } from '../env';
-import { uniqueViolationConstraint } from '../lib/errors';
+import { isDatabaseBeingReplaced } from '../lib/deploy-guards';
+import { HttpError, uniqueViolationConstraint } from '../lib/errors';
 import { WindowLimiter } from '../webhooks/limiter';
 import { DUMMY_SECRET, webhookSignature } from '../webhooks/signature';
 
 // POST /api/webhooks/github/:projectId — entregas de GitHub (eventos push y ping).
 //
 // Sin sesión ni cookie (lo llama GitHub). Orden de las comprobaciones:
-//   1. Cuerpo como Buffer, sin parsear (límite propio de 5 MB; el global de la API es 64 KB).
+//   1. Cuerpo como Buffer, sin parsear (límite propio de 5 MB; el global de la API es 64 KB), con un plazo
+//      para recibirlo y un tope de entregas a la vez (ver inFlight).
 //   2. Proyecto y secreto. Si no existe (o no tiene webhook), se usa un secreto FICTICIO y se descifra
 //      un valor ficticio: la respuesta cuesta lo mismo y es idéntica (401), así no se puede averiguar
 //      qué proyectos existen.
@@ -27,6 +29,7 @@ import { DUMMY_SECRET, webhookSignature } from '../webhooks/signature';
 //      - Firma inválida → cuenta en el límite por IP (no en el del proyecto) → 401, o 429 si la IP abusa.
 //      - Firma válida → cuenta en el límite del proyecto (60/min) → 429 si lo supera.
 //   4. GUID de la entrega (X-GitHub-Delivery): si ya se procesó (GitHub lo conserva al reenviar), 200 y nada.
+//      Si la vez anterior no se pudo encolar, el reenvío se atiende como si fuera nueva.
 //   5. Solo ahora se parsea el JSON y se aplican los filtros (rama, repositorio, deploy automático,
 //      proyecto parado). La respuesta llega en milisegundos: el deploy va a la cola.
 //
@@ -42,13 +45,34 @@ interface Params {
   projectId?: string;
 }
 
+export interface WebhookOptions {
+  // Entregas que se reciben o procesan a la vez. Con BODY_LIMIT, acota la memoria: 20 × 5 MB.
+  maxInFlight?: number;
+  // Plazo para recibir el cuerpo entero. GitHub da por fallida una entrega a los 10 s.
+  bodyTimeoutMs?: number;
+}
+
+interface InFlight {
+  received: boolean; // el cuerpo ha llegado entero
+  cut: (error: HttpError) => void;
+}
+
+const tooManyInFlight = () =>
+  new HttpError(
+    503,
+    'TOO_MANY_DELIVERIES',
+    'Demasiadas entregas a la vez. Reintenta en un momento.',
+  );
+
 function header(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
   return typeof value === 'string' ? value : undefined;
 }
 
-export const webhookRoutes: FastifyPluginAsync = async (app) => {
+export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, options) => {
   const { env } = app;
+  const maxInFlight = options.maxInFlight ?? 20;
+  const bodyTimeoutMs = options.bodyTimeoutMs ?? 10_000;
   const projectLimiter = new WindowLimiter(env.WEBHOOK_PROJECT_LIMIT_PER_MIN);
   const invalidIpLimiter = new WindowLimiter(env.WEBHOOK_INVALID_IP_LIMIT_PER_MIN);
   const dummyEncrypted = env.MASTER_KEY
@@ -62,6 +86,47 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
     { parseAs: 'buffer', bodyLimit: BODY_LIMIT },
     (_request, body, done) => done(null, body),
   );
+
+  // La firma no se puede comprobar hasta tener el cuerpo entero: hasta entonces, cualquiera puede ocupar
+  // memoria enviándolo despacio o a medias. Por eso hay un plazo para recibirlo y un cupo.
+  //
+  // Con el cupo lleno se corta la entrega más antigua que aún no ha llegado entera, y entra la nueva. Si se
+  // rechazara la nueva, bastaría con dejar 20 conexiones a medias para dejar fuera a GitHub, que envía el
+  // cuerpo de una vez. Las que ya han llegado enteras se están procesando y no se cortan.
+  const inFlight = new Set<InFlight>(); // en orden de llegada
+
+  app.addHook('onRequest', async (request, reply) => {
+    if (inFlight.size >= maxInFlight) {
+      const oldest = [...inFlight].find((delivery) => !delivery.received);
+      if (!oldest) {
+        reply.header('connection', 'close'); // sin leer el cuerpo
+        throw tooManyInFlight();
+      }
+      oldest.cut(tooManyInFlight());
+    }
+    const free = () => {
+      clearTimeout(timer);
+      inFlight.delete(delivery);
+    };
+    const delivery: InFlight = {
+      received: false,
+      cut: (error) => {
+        free();
+        // Cerrar la conexión es lo que suelta la memoria: el resto del cuerpo ya no se lee.
+        void reply.header('connection', 'close').send(error);
+      },
+    };
+    const timer = setTimeout(
+      () => delivery.cut(new HttpError(408, 'BODY_TIMEOUT', 'El cuerpo no ha llegado a tiempo')),
+      bodyTimeoutMs,
+    );
+    inFlight.add(delivery);
+    request.raw.once('end', () => {
+      delivery.received = true;
+      clearTimeout(timer);
+    });
+    reply.raw.once('close', free);
+  });
 
   function reject(request: FastifyRequest, reply: FastifyReply) {
     const limited = invalidIpLimiter.hit(request.ip);
@@ -127,10 +192,26 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
           .status(400)
           .send({ error: 'BAD_REQUEST', message: 'Faltan las cabeceras de GitHub' });
       }
+      // Una entrega repetida se descarta, salvo que la anterior no llegara a procesarse: la cola no respondió
+      // (503) o la API murió a medias (lleva más de un minuto en `processing`). GitHub la reenvía con el mismo
+      // GUID, y si se descartara, ese push no se desplegaría nunca.
       const inserted = await app.db
         .insert(webhookDelivery)
         .values({ id: deliveryId.toLowerCase(), projectId: proj.id, event })
-        .onConflictDoNothing()
+        .onConflictDoUpdate({
+          target: webhookDelivery.id,
+          set: { event, outcome: 'processing', receivedAt: sql`now()` },
+          setWhere: and(
+            eq(webhookDelivery.projectId, proj.id),
+            or(
+              eq(webhookDelivery.outcome, 'queue_unavailable'),
+              and(
+                eq(webhookDelivery.outcome, 'processing'),
+                lt(webhookDelivery.receivedAt, sql`now() - interval '1 minute'`),
+              ),
+            ),
+          ),
+        })
         .returning({ id: webhookDelivery.id });
       if (inserted.length === 0) return reply.status(200).send({ status: 'duplicate' });
       // Retención: las entregas de más de 30 días se borran.
@@ -226,10 +307,11 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
     return rows.length > 0 && !rows.some((row) => row.status === 'running');
   }
 
-  // Crea el deploy del push. Si hay otro activo (el índice único lo impide), marca el proyecto para que
-  // el worker despliegue una vez más al terminar, y reintenta UNA vez por si el deploy activo acabó
-  // justo entre medias (si no, el aviso podría quedarse sin consumir; el tick del worker es la red de
-  // seguridad). Devuelve el id del deploy creado, o null si se agrupó con el que está en curso.
+  // Crea el deploy del push. Si hay otro activo (el índice único lo impide) o se están reemplazando los
+  // datos de la BD (ver lib/deploy-guards.ts), marca el proyecto para que el worker despliegue una vez más al
+  // terminar, y reintenta UNA vez por si aquello acabó justo entre medias (si no, el aviso podría quedarse
+  // sin consumir; el tick del worker es la red de seguridad). Devuelve el id del deploy creado, o null si
+  // queda pendiente.
   async function createWebhookDeployment(
     proj: typeof project.$inferSelect,
     afterSha: string,
@@ -242,8 +324,9 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
       trigger: 'webhook' as const,
       webhookAfterSha: afterSha,
     };
-    const tryInsert = () =>
-      app.db
+    const tryInsert = async () => {
+      if (await isDatabaseBeingReplaced(app.db, proj.id)) return null;
+      return app.db
         .insert(deployment)
         .values(values)
         .returning({ id: deployment.id })
@@ -252,6 +335,7 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
           if (uniqueViolationConstraint(error) === 'deployment_one_active_per_project') return null;
           throw error;
         });
+    };
     const first = await tryInsert();
     if (first) return first;
     await app.db.update(project).set({ redeployRequested: true }).where(eq(project.id, proj.id));

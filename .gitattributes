@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+
+# No van en el archivo de una versión (`git archive`): el diario de desarrollo y la instalación concreta del autor.
+/PROGRESO.md export-ignore
+/docs/install-vm.md export-ignore

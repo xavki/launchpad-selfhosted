@@ -4,12 +4,12 @@ import { request as httpsRequest } from 'node:https';
 import { parseArgs } from 'node:util';
 import { webhookSignature } from '../webhooks/signature';
 
-// Simula una entrega de GitHub contra una instancia LOCAL de Launchpad (pruebas manuales hasta tener URL
-// pública en la Fase 8). Firma el cuerpo con HMAC-SHA256 exactamente como GitHub.
+// Simula una entrega de GitHub contra una instancia LOCAL de Launchpad (pruebas manuales, sin URL
+// pública). Firma el cuerpo con HMAC-SHA256 exactamente como GitHub.
 //
 //   LP_WEBHOOK_SECRET=<secreto> pnpm --filter @launchpad/api webhook:send -- \
 //     --url http://launchpad.localhost:8080/api/webhooks/github/<projectId> \
-//     --repo xavki/portfolio --ref refs/heads/main [--event push|ping] [--delivery <guid>]
+//     --repo usuario/portfolio --ref refs/heads/main [--event push|ping] [--delivery <guid>]
 //
 // El secreto se lee de la variable de entorno LP_WEBHOOK_SECRET (no como argumento: quedaría en el
 // historial de la shell). Nunca se imprime.
@@ -19,7 +19,7 @@ const { values } = parseArgs({
   args: process.argv.slice(2).filter((arg) => arg !== '--'),
   options: {
     url: { type: 'string' },
-    repo: { type: 'string', default: 'xavki/portfolio' },
+    repo: { type: 'string', default: 'usuario/portfolio' },
     ref: { type: 'string', default: 'refs/heads/main' },
     event: { type: 'string', default: 'push' },
     delivery: { type: 'string' },

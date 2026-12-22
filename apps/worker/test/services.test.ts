@@ -130,7 +130,7 @@ describe('lista blanca (toServiceInfo, sin Docker)', () => {
       Privileged: true,
       NetworkMode: 'nebula_default',
       Memory: 0,
-      Binds: [`/home/xavi/${SECRET}:/data`],
+      Binds: [`/home/usuario/${SECRET}:/data`],
     } as InspectLike['HostConfig'],
     NetworkSettings: {
       Ports: {
@@ -146,7 +146,7 @@ describe('lista blanca (toServiceInfo, sin Docker)', () => {
       },
     },
     Mounts: [
-      { Type: 'bind', Source: `/home/xavi/${SECRET}`, Destination: '/var/lib/postgresql/data' },
+      { Type: 'bind', Source: `/home/usuario/${SECRET}`, Destination: '/var/lib/postgresql/data' },
       { Type: 'bind', Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' },
     ],
   };
@@ -157,7 +157,7 @@ describe('lista blanca (toServiceInfo, sin Docker)', () => {
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain('172.30.0');
     expect(text).not.toContain('02:42');
-    expect(text).not.toContain('/home/xavi');
+    expect(text).not.toContain('/home/usuario');
     expect(text).not.toContain('traefik');
     expect(Object.keys(info).sort()).toEqual(
       [

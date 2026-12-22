@@ -16,8 +16,8 @@ concurrency:
 jobs:
   ci:
     name: ci (${{ matrix.arch }})
-    # Dos jobs: x64 y ARM64. El de ARM64 corre en la misma arquitectura que la VM de Oracle
-    # (Ampere), así detectamos dependencias nativas sin binario linux-arm64 antes de desplegar.
+    # Dos jobs: x64 y ARM64, las dos arquitecturas en las que se puede instalar. Así una dependencia nativa sin
+    # binario para alguna de ellas se detecta aquí y no en el servidor.
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +27,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Los tests del worker construyen y ejecutan imágenes reales, con un Caddy real (Fase 3).
-    timeout-minutes: 45
+    # Los tests del worker construyen y ejecutan imágenes reales, con un Caddy real.
+    timeout-minutes: 60
 
     services:
       postgres:
@@ -99,14 +99,16 @@ jobs:
               -e CLOUDFLARE_API_TOKEN=ci-formato-valido-no-es-un-token-real-0000 \
               launchpad-caddy:test validate
           done
-          # LP_HTTPS_PORT (Fase 8a): el 443 no siempre está libre en la VM de destino.
+          # LP_HTTPS_PORT: el 443 no siempre está libre en el servidor.
           docker run --rm -e LP_TLS_MODE=production -e LP_BASE_DOMAIN=example.com \
             -e LP_ADMIN_LISTEN=10.201.0.2:2019 -e LP_PANEL_API=api:4000 -e LP_PANEL_WEB=web:80 \
             -e LP_ACME_EMAIL=ci@example.com -e LP_HTTPS_PORT=8443 \
             -e CLOUDFLARE_API_TOKEN=ci-formato-valido-no-es-un-token-real-0000 \
             launchpad-caddy:test validate
+          # Que una subida de versión no traiga de vuelta la biblioteca que quita el --replace de infra/caddy/Dockerfile.
+          if docker run --rm --entrypoint caddy launchpad-caddy:test build-info | grep 'go-jose/go-jose/v3'; then exit 1; fi
 
-      # Imágenes de producción (Fase 8a) en la arquitectura del runner: api, worker y el panel.
+      # Imágenes de producción en la arquitectura del runner: api, worker y el panel.
       # Confirman que los Dockerfiles compilan y que las imágenes arrancan de verdad (no solo que
       # `pnpm build` no falla): un fallo real al ejecutar `node dist/index.mjs` en la imagen de la
       # API (una subruta de @launchpad/shared sin empaquetar) solo apareció al probar esto.
@@ -149,7 +151,7 @@ jobs:
           docker run --rm launchpad-worker:test git --version
           docker run --rm launchpad-worker:test docker buildx version
 
-          # worker: CPU/RAM reales del runner con /proc montado de solo lectura (Fase 8a), frente a
+          # worker: CPU/RAM reales del runner con /proc montado de solo lectura, frente a
           # lo que ve el propio contenedor sin montarlo (aproximado). Falla también si la cifra es 0
           # (un regex roto que "no encuentra nada" no debe pasar por un falso OK).
           docker run --rm -v /proc:/host/proc:ro -e HOST_PROC_PATH=/host/proc --entrypoint node \
@@ -163,10 +165,13 @@ jobs:
             "
 
           # web: estáticos de Vite servidos con Caddy, con la caída a index.html de una SPA.
-          docker run -d --name lp-web-ci --network host launchpad-web:test
-          sleep 1
-          curl -sf -o /dev/null -w 'web / -> %{http_code}\n' http://127.0.0.1:80/
-          curl -sf -o /dev/null -w 'web /ruta-de-react-router -> %{http_code}\n' http://127.0.0.1:80/proyectos/algo
+          # Con las mismas restricciones que en docker-compose.prod.yml, y en su propia red: el usuario sin
+          # privilegios de la imagen no puede abrir el puerto 80 del host.
+          docker run -d --name lp-web-ci --cap-drop ALL --security-opt no-new-privileges \
+            -p 127.0.0.1:8081:80 launchpad-web:test
+          curl -sf --retry 10 --retry-delay 1 --retry-all-errors \
+            -o /dev/null -w 'web / -> %{http_code}\n' http://127.0.0.1:8081/
+          curl -sf -o /dev/null -w 'web /ruta-de-react-router -> %{http_code}\n' http://127.0.0.1:8081/proyectos/algo
           docker rm -f lp-web-ci
 
       - name: Typecheck
@@ -175,5 +180,17 @@ jobs:
       - name: Tests
         run: pnpm test
 
+      # El panel compilado, en un navegador de verdad y con la API simulada. No depende de la arquitectura.
+      - name: Pruebas del panel en un navegador
+        if: matrix.arch == 'x64'
+        run: |
+          pnpm --filter @launchpad/web exec playwright install --with-deps chromium
+          pnpm --filter @launchpad/web test:e2e
+
       - name: Build
         run: pnpm build
+
+      # La plataforma entera como en un servidor: compose de producción (modo local), panel, despliegues, BD
+      # gestionada, copias, webhook, rollback y caída del worker. Al final, cuando ya nada más usa Docker.
+      - name: Instalación completa de extremo a extremo
+        run: pnpm test:instalacion

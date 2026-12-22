@@ -1,6 +1,7 @@
 import type Docker from 'dockerode';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
+  describeError,
   externalNetwork,
   externalRoute,
   externalRouteAudit,
@@ -200,7 +201,7 @@ export interface ExternalReconcileResult {
 
 // La BD manda. Una ruta externa que está en Caddy pero no en la BD solo se quita si la auditoría dice que se
 // borró desde el panel; si no, solo se avisa (como con los proyectos: una BD vacía por un error de
-// configuración no debe dejar a Nebula sin ruta).
+// configuración no debe dejar sin ruta a un servicio que funciona).
 export async function reconcileExternalRoutes(
   deps: RuntimeDeps,
   log: Logger,
@@ -244,7 +245,7 @@ export async function reconcileExternalRoutes(
       }
       ready.set(net.name, info);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = describeError(error);
       networkErrors.set(net.name, message);
       log(`rutas externas: red ${net.name}: ${message}`);
     }

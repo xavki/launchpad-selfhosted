@@ -1,6 +1,15 @@
 :80 {
 	root * /srv
 	encode gzip
+	header {
+		# Solo recursos del propio panel, y ninguna otra página puede incrustarlo (tampoco otra app del dominio).
+		# Los estilos en línea hacen falta: los diálogos insertan los suyos al abrirse.
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
 	# SPA con rutas del lado del cliente (react-router): lo que no sea un fichero real cae a index.html.
 	try_files {path} /index.html
 	file_server

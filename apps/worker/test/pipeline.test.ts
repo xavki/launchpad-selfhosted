@@ -223,6 +223,30 @@ describe('pipeline de build', () => {
     expect(row.log).toContain('Remote branch no-existe not found');
   });
 
+  it('si Postgres no responde un momento, el deploy no se pierde: ni al empezar ni al acabar', async () => {
+    const { dep } = await setup();
+    // Falla la primera escritura (queued → building) y, tras el clonado, la que guarda el resultado.
+    let down = 1;
+    const flaky = new Proxy(db, {
+      get(target, prop) {
+        if (prop === 'update' && down > 0) {
+          down--;
+          throw new Error('connect ECONNREFUSED');
+        }
+        return Reflect.get(target, prop) as unknown;
+      },
+    });
+    const clone: CloneFn = async () => {
+      down = 1;
+      return { code: 128, aborted: false };
+    };
+    expect(await processDeployment(deps(clone, { db: flaky }), dep.id)).toBe('failed');
+    expect(await load(dep.id)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('No se pudo clonar') as string,
+    });
+  });
+
   it('SEGURIDAD: revalida la URL y la rama de la BD antes de llamar a git', async () => {
     const calls: string[] = [];
     // La BD solo exige que la URL empiece por https://github.com/, y la rama no tiene CHECK.

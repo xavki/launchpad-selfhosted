@@ -18,24 +18,18 @@ import {
   type ManagedDatabaseInfo,
   type Project,
 } from '@launchpad/shared';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { ErrorText, QueryError } from '@/components/error-text';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { api, errorMessage } from '@/lib/api';
-import { formatDate } from '@/lib/format';
-import { formatBytes, LiveLogViewer, Sparkline, Tile } from './live-logs';
+import { api } from '@/lib/api';
+import { formatBytes, formatDate, formatNumber, formatPercent } from '@/lib/format';
+import { DB_OPERATION_LABELS, healthLabel } from '@/lib/labels';
+import { LiveLogViewer, Sparkline, Tile } from './live-logs';
 
-// PostgreSQL gestionado (Fase 7). La URL nunca se muestra en claro (decisión D5): sin puertos publicados no
+// PostgreSQL gestionado. La URL nunca se muestra en claro (decisión D5): sin puertos publicados no
 // sirve fuera de la máquina, así que mostrarla solo aumentaría el riesgo. Si hace falta una contraseña
 // nueva, «Rotar contraseña».
 
@@ -63,20 +57,13 @@ export const DB_EVENT_LABELS: Record<DbEventKind, string> = {
   injection_changed: 'Inyección cambiada',
 };
 
-export function bytes(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—';
-  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
-  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
-  return `${Math.round(value / 1024)} KB`;
-}
-
 export function DatabaseSection({
   project,
   children,
 }: {
   project: Project;
-  // Fase 7b: copias de seguridad, importación y actualización (se muestran con la BD lista).
-  children?: (db: ManagedDatabaseInfo) => React.ReactNode;
+  // Copias de seguridad, importación y actualización. Sin BD también: sus copias siguen ahí al borrarla.
+  children: (db: ManagedDatabaseInfo | null) => React.ReactNode;
 }) {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -102,6 +89,10 @@ export function DatabaseSection({
   };
 
   const db = query.data?.database ?? null;
+  // Con la BD en «Error», qué fue lo último que falló: crearla o borrarla. Se arreglan de forma distinta.
+  const lastFailure = events.data?.find(
+    (e) => e.kind === 'create_failed' || e.kind === 'delete_failed',
+  )?.kind;
 
   return (
     <section className="space-y-3">
@@ -115,10 +106,20 @@ export function DatabaseSection({
               <Loader2 className="size-4 animate-spin" /> Cargando…
             </p>
           )}
-          {query.isError && <p className="text-destructive">{errorMessage(query.error)}</p>}
-          {query.isSuccess && !db && <CreateDatabase project={project} onDone={refresh} />}
-          {db && <DatabaseDetails project={project} db={db} onChange={refresh} />}
-          {db?.status === 'ready' && children?.(db)}
+          <QueryError query={query}>No se pudo cargar la base de datos: </QueryError>
+          {query.data && !db && <CreateDatabase project={project} onDone={refresh} />}
+          {db && (
+            <DatabaseDetails
+              project={project}
+              db={db}
+              deleteFailed={lastFailure === 'delete_failed'}
+              onChange={refresh}
+            />
+          )}
+          {query.data && children(db)}
+          <QueryError query={events}>
+            No se pudo cargar el registro de la base de datos:{' '}
+          </QueryError>
           {events.data && events.data.length > 0 && (
             <details>
               <summary className="text-muted-foreground cursor-pointer text-xs">
@@ -127,7 +128,7 @@ export function DatabaseSection({
               <ul className="mt-2 space-y-1 text-xs">
                 {events.data.map((e) => (
                   <li key={e.id} className="flex flex-wrap justify-between gap-2">
-                    <span>
+                    <span className="min-w-0 break-words">
                       {DB_EVENT_LABELS[e.kind]}
                       {e.detail ? (
                         <span className="text-muted-foreground"> — {e.detail}</span>
@@ -148,7 +149,7 @@ export function DatabaseSection({
 function CreateDatabase({ project, onDone }: { project: Project; onDone: () => void }) {
   const [inject, setInject] = useState(true);
   const [envName, setEnvName] = useState(DEFAULT_DB_ENV_NAME);
-  // Fase 9d: tipo de BD (solo al crearla).
+  // El tipo de BD solo se elige al crearla.
   const [flavor, setFlavor] = useState<DbFlavor>('postgres');
   const create = useMutation({
     mutationFn: () => api.createDatabase(project.id, { inject, envName: envName.trim(), flavor }),
@@ -178,9 +179,11 @@ function CreateDatabase({ project, onDone }: { project: Project; onDone: () => v
         </label>
         <p className="text-muted-foreground text-xs">{MANAGED_DB_FLAVORS[flavor].hint}</p>
       </div>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={inject} onChange={(e) => setInject(e.target.checked)} />
-        Inyectar la URL en la app como
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={inject} onChange={(e) => setInject(e.target.checked)} />
+          Inyectar la URL en la app como
+        </label>
         <Input
           className="h-8 w-48 font-mono"
           value={envName}
@@ -188,12 +191,12 @@ function CreateDatabase({ project, onDone }: { project: Project; onDone: () => v
           disabled={!inject}
           aria-label="Nombre de la variable"
         />
-      </label>
+      </div>
       <p className="text-muted-foreground text-xs">
         Si migras datos de otra BD, créala sin inyectar, importa el dump y activa la inyección al
         final.
       </p>
-      {create.isError && <p className="text-destructive">{errorMessage(create.error)}</p>}
+      <ErrorText error={create.error} />
       <Button onClick={() => create.mutate()} disabled={create.isPending}>
         {create.isPending ? <Loader2 className="animate-spin" /> : <Database />} Crear base de datos
       </Button>
@@ -204,17 +207,19 @@ function CreateDatabase({ project, onDone }: { project: Project; onDone: () => v
 function DatabaseDetails({
   project,
   db,
+  deleteFailed,
   onChange,
 }: {
   project: Project;
   db: ManagedDatabaseInfo;
+  deleteFailed: boolean;
   onChange: () => void;
 }) {
-  const [envName, setEnvName] = useState(db.envName);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmRotate, setConfirmRotate] = useState(false);
-  const [typed, setTyped] = useState('');
-  const [finalBackup, setFinalBackup] = useState(true);
+  const queryClient = useQueryClient();
+  // Lo que se está escribiendo; sin cambios a medias, el campo sigue a lo que diga la API.
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const envName = draftName ?? db.envName;
+  const [confirming, setConfirming] = useState<'delete' | 'rotate' | null>(null);
   const [showLogs, setShowLogs] = useState(false);
   const metrics = useQuery({
     queryKey: ['database-metrics', project.id],
@@ -227,7 +232,11 @@ function DatabaseDetails({
   const update = useMutation({
     mutationFn: (input: { inject?: boolean; envName?: string }) =>
       api.updateDatabase(project.id, input),
-    onSuccess: onChange,
+    onSuccess: (result, input) => {
+      queryClient.setQueryData(['database', project.id], result);
+      if (input.envName !== undefined) setDraftName(null);
+      onChange();
+    },
   });
   const retry = useMutation({
     mutationFn: () => api.retryDatabase(project.id),
@@ -236,16 +245,18 @@ function DatabaseDetails({
   const rotate = useMutation({
     mutationFn: () => api.rotateDatabasePassword(project.id),
     onSuccess: () => {
-      setConfirmRotate(false);
+      setConfirming(null);
       onChange();
     },
   });
   const remove = useMutation({
-    mutationFn: () => api.deleteDatabase(project.id, typed, finalBackup),
+    mutationFn: (input: { typed: string; checked: boolean }) =>
+      api.deleteDatabase(project.id, input.typed, input.checked),
     onSuccess: () => {
-      setConfirmDelete(false);
-      setTyped('');
+      setConfirming(null);
       onChange();
+      // La copia final aparece en la lista de copias.
+      void queryClient.invalidateQueries({ queryKey: ['database-backups', project.id] });
     },
   });
   const sample = db.sample;
@@ -260,7 +271,7 @@ function DatabaseDetails({
             db.status === 'ready'
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : db.status === 'failed'
-                ? 'bg-destructive/15 text-destructive'
+                ? 'bg-destructive/15 text-red-700 dark:text-destructive'
                 : ''
           }
         >
@@ -269,35 +280,53 @@ function DatabaseDetails({
         </Badge>
         {db.operation && (
           <Badge variant="outline">
-            <Loader2 className="animate-spin" /> {db.operation}
+            <Loader2 className="animate-spin" /> {DB_OPERATION_LABELS[db.operation]}
           </Badge>
         )}
-        {sample && sample.health !== 'none' && <Badge variant="outline">{sample.health}</Badge>}
+        {sample && sample.health !== 'none' && (
+          <Badge variant="outline">{healthLabel(sample.health)}</Badge>
+        )}
         <span className="text-muted-foreground text-xs">
-          {MANAGED_DB_FLAVORS[db.flavor].label} ({db.pgVersion ?? '—'}) · CPU {db.cpus} · RAM{' '}
-          {db.memoryMb} MB
+          {MANAGED_DB_FLAVORS[db.flavor].label} ({db.pgVersion ?? '—'}) · CPU{' '}
+          {formatNumber(db.cpus)} · RAM {db.memoryMb} MB
         </span>
       </div>
+      {db.dataLostAt && (
+        <p className="rounded-md border border-amber-500/50 p-3 text-amber-800 dark:text-amber-300">
+          Esta base de datos perdió sus datos el {formatDate(db.dataLostAt)}: faltaba su volumen
+          (por ejemplo, al cambiar de servidor) y se creó de nuevo vacía, o una restauración falló y
+          no se pudo deshacer. Restaura una copia de seguridad o importa un dump para recuperarlos.
+        </p>
+      )}
       {db.error && (
         <p className="text-destructive flex items-start gap-1.5">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {db.error}
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0 break-words">{db.error}</span>
         </p>
       )}
       {db.status === 'failed' && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => retry.mutate()}
-          disabled={retry.isPending}
-        >
-          <RotateCw /> Reintentar
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {deleteFailed && (
+            <Button variant="outline" size="sm" onClick={() => setConfirming('delete')}>
+              <RotateCw /> Reintentar borrado
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => retry.mutate()}
+            disabled={retry.isPending}
+          >
+            <RotateCw /> {deleteFailed ? 'Volver a ponerla en marcha' : 'Reintentar creación'}
+          </Button>
+          <ErrorText error={retry.error} className="w-full" />
+        </div>
       )}
       {db.status === 'ready' && (
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="rounded-md border p-2">
             <p className="text-muted-foreground text-xs">Tamaño</p>
-            <p className="font-medium tabular-nums">{bytes(sample?.sizeBytes)}</p>
+            <p className="font-medium tabular-nums">{formatBytes(sample?.sizeBytes)}</p>
           </div>
           <div className="rounded-md border p-2">
             <p className="text-muted-foreground text-xs">Conexiones</p>
@@ -316,13 +345,13 @@ function DatabaseDetails({
       {db.status === 'ready' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Tile
-            title={`CPU (100 % = un núcleo, límite ${db.cpus})`}
-            value={metricsLatest ? `${metricsLatest.cpuPercent.toFixed(1)} %` : '—'}
+            title={`CPU (100 % = un núcleo, límite ${formatNumber(db.cpus)})`}
+            value={metricsLatest ? formatPercent(metricsLatest.cpuPercent) : '—'}
           >
             <Sparkline
               label="CPU de la BD"
               points={metricsSeries.map((p) => ({ ts: p.ts, value: p.cpuPercent }))}
-              format={(v) => `${v.toFixed(1)} %`}
+              format={formatPercent}
             />
           </Tile>
           <Tile
@@ -342,11 +371,10 @@ function DatabaseDetails({
           </Tile>
         </div>
       )}
+      <QueryError query={metrics}>No se pudieron cargar las métricas: </QueryError>
       <div className="space-y-1">
         <p className="text-muted-foreground text-xs">URL (la contraseña nunca se muestra)</p>
-        <code className="bg-muted block overflow-x-auto rounded px-2 py-1 text-xs">
-          {db.maskedUrl}
-        </code>
+        <code className="bg-muted block rounded px-2 py-1 text-xs break-all">{db.maskedUrl}</code>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2">
@@ -361,7 +389,7 @@ function DatabaseDetails({
         <Input
           className="h-8 w-48 font-mono"
           value={envName}
-          onChange={(e) => setEnvName(e.target.value)}
+          onChange={(e) => setDraftName(e.target.value)}
           aria-label="Nombre de la variable"
         />
         {envName.trim() !== db.envName && (
@@ -369,6 +397,7 @@ function DatabaseDetails({
             size="sm"
             variant="outline"
             onClick={() => update.mutate({ envName: envName.trim() })}
+            disabled={update.isPending}
           >
             Guardar nombre
           </Button>
@@ -378,14 +407,14 @@ function DatabaseDetails({
         Los cambios de inyección se aplican con el siguiente deploy o con «Aplicar» en las
         variables. Un rollback NO devuelve la base de datos a su estado anterior.
       </p>
-      {update.isError && <p className="text-destructive">{errorMessage(update.error)}</p>}
+      <ErrorText error={update.error} />
       <div className="flex flex-wrap gap-2">
         {db.status === 'ready' && (
           <Button variant="outline" size="sm" onClick={() => setShowLogs((v) => !v)}>
             <ScrollText /> {showLogs ? 'Ocultar logs' : 'Ver logs en directo'}
           </Button>
         )}
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmRotate(true)}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirming('rotate')}>
           <KeyRound /> Rotar contraseña
         </Button>
         <Button
@@ -393,81 +422,54 @@ function DatabaseDetails({
           size="sm"
           className="text-destructive"
           disabled={db.status === 'creating' || db.status === 'deleting' || db.operation !== null}
-          onClick={() => setConfirmDelete(true)}
+          onClick={() => setConfirming('delete')}
         >
           <Trash2 /> Borrar base de datos
         </Button>
       </div>
 
       {showLogs && db.status === 'ready' && (
-        <LiveLogViewer url={api.databaseLogsUrl(project.id)} hint="la contraseña se oculta" />
+        <LiveLogViewer
+          url={api.databaseLogsUrl(project.id)}
+          label="Logs de la base de datos"
+          hint="la contraseña se oculta"
+        />
       )}
 
-      <AlertDialog open={confirmRotate} onOpenChange={setConfirmRotate}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Rotar la contraseña de la base de datos?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Se genera una contraseña nueva y, si la app está en marcha, se recrea con la URL
-              nueva. Mientras tanto (unos segundos) sus conexiones nuevas a la BD fallarán; las
-              abiertas siguen.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {rotate.isError && (
-            <p className="text-destructive text-sm">{errorMessage(rotate.error)}</p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <Button onClick={() => rotate.mutate()} disabled={rotate.isPending}>
-              {rotate.isPending && <Loader2 className="animate-spin" />} Rotar
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={confirmDelete}
-        onOpenChange={(open) => {
-          setConfirmDelete(open);
-          if (!open) setTyped('');
-        }}
+      <ConfirmDialog
+        open={confirming === 'rotate'}
+        onClose={() => setConfirming(null)}
+        title="¿Rotar la contraseña de la base de datos?"
+        confirmLabel="Rotar contraseña"
+        action={rotate}
+        onConfirm={() => rotate.mutate()}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Borrar la base de datos y sus datos?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Se borran el contenedor y el volumen con TODOS los datos. Escribe el nombre del
-              proyecto (<code>{project.name}</code>) para confirmarlo.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            aria-label="Nombre del proyecto"
-          />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={finalBackup}
-              onChange={(e) => setFinalBackup(e.target.checked)}
-            />
-            Hacer una copia final antes (se conserva 30 días). Si falla, no se borra nada.
-          </label>
-          {remove.isError && (
-            <p className="text-destructive text-sm">{errorMessage(remove.error)}</p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <Button
-              variant="destructive"
-              disabled={typed !== project.name || remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              {remove.isPending && <Loader2 className="animate-spin" />} Borrar
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        Se genera una contraseña nueva y, si la app está en marcha, se recrea con la URL nueva.
+        Mientras tanto (unos segundos) sus conexiones nuevas a la BD fallarán; las abiertas siguen.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirming === 'delete'}
+        onClose={() => setConfirming(null)}
+        title="¿Borrar la base de datos y sus datos?"
+        confirmLabel="Borrar"
+        destructive
+        nameToType={project.name}
+        option={{
+          label: 'Hacer una copia final antes (se conserva 30 días). Si falla, no se borra nada.',
+          initial: db.status !== 'failed',
+        }}
+        action={remove}
+        onConfirm={remove.mutate}
+      >
+        <p>Se borran el contenedor y el volumen con TODOS los datos.</p>
+        {db.status === 'failed' && (
+          <p>
+            Está en «Error»: lo normal es que la copia final falle y no se borre nada, por eso viene
+            sin marcar. Si sus datos te importan, ponla antes en marcha y haz una copia.
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

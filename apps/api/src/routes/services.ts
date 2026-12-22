@@ -20,6 +20,7 @@ import {
   type ServiceLogAuditEntry,
   type ServicesResponse,
 } from '@launchpad/shared';
+import { closeWhenSessionEnds } from '../auth/session';
 import { HttpError, parseOrThrow } from '../lib/errors';
 import { requireAuth } from './auth';
 
@@ -184,6 +185,7 @@ export const servicesRoutes: FastifyPluginAsync<ServicesOptions> = async (app, o
       reader.disconnect();
     };
     raw.on('close', close);
+    closeWhenSessionEnds(request, raw, close, heartbeatMs);
     openStreams.add(close);
     try {
       const recent = await reader.xrevrange(streamKey, '+', '-', 'COUNT', SERVICE_LOG_TAIL_LINES);

@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type Docker from 'dockerode';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deployment } from '@launchpad/db';
@@ -21,8 +22,22 @@ import {
 const services = createTestServices();
 const { db, redis, docker } = services;
 const projectIds: string[] = [];
+const FOREIGN_TAG = 'launchpad/ajena:gc-test';
 let contextDir: string;
 const logs: string[] = [];
+
+// La limpieza mira TODAS las imágenes de Launchpad: en una máquina con una instalación de verdad borraría las
+// suyas, que no están en la BD de tests. Aquí solo ve las que crean estos tests.
+const testImagesOnly: Docker = Object.create(docker, {
+  listImages: {
+    value: async (options: Docker.ListImagesOptions) =>
+      (await docker.listImages(options)).filter(
+        (image) =>
+          projectIds.includes(image.Labels?.['launchpad.project'] ?? '') ||
+          image.RepoTags?.includes(FOREIGN_TAG),
+      ),
+  },
+});
 
 beforeAll(async () => {
   contextDir = await mkdtemp(join(tmpdir(), 'lp-gc-'));
@@ -66,7 +81,7 @@ async function exists(tag: string) {
 const run = (keepPerProject: number) =>
   cleanupImages({
     db,
-    docker,
+    docker: testImagesOnly,
     keepPerProject,
     buildCacheMaxAgeHours: 0,
     log: (m) => logs.push(m),
@@ -144,16 +159,16 @@ describe('cleanupImages', () => {
     const built = await buildImage({
       contextDir,
       dockerfile: join(contextDir, 'Dockerfile'),
-      tag: 'launchpad/ajena:gc-test',
+      tag: FOREIGN_TAG,
       labels: {},
       onLine: () => {},
     });
     expect(built.code).toBe(0);
     try {
       await run(1);
-      expect(await exists('launchpad/ajena:gc-test')).toBe(true);
+      expect(await exists(FOREIGN_TAG)).toBe(true);
     } finally {
-      await docker.getImage('launchpad/ajena:gc-test').remove();
+      await docker.getImage(FOREIGN_TAG).remove();
     }
   });
 });

@@ -1,97 +1,119 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { DeploymentStatus } from '@launchpad/shared';
+import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { formatNumber } from '@/lib/format';
+import { useLogStream, type LogStream } from '@/lib/use-log-stream';
 
-type StreamState = 'connecting' | 'open' | 'reconnecting' | 'ended';
+// Medido con un log de 25.000 líneas: pintarlo entero bloquea la página casi un segundo; con este tope, menos
+// de 0,2 s. Lo que importa de un build largo está al final.
+const MAX_LINES = 10_000;
 
-// Visor de logs en directo por SSE (EventSource).
-// - EventSource envía la cookie de sesión (mismo origen) y reconecta solo, mandando Last-Event-ID
-//   para retomar donde iba.
+// Log del build de un deploy, en directo mientras se construye y guardado después.
 // - Se pinta como texto plano: React escapa el contenido, así que un log no puede inyectar HTML.
-// - Autoscroll solo si el usuario está al final; si ha subido a leer algo, no se le mueve.
-export function LogViewer({
-  deploymentId,
-  onEnd,
-}: {
-  deploymentId: string;
-  onEnd?: (status: DeploymentStatus) => void;
-}) {
-  const [lines, setLines] = useState<string[]>([]);
-  const [state, setState] = useState<StreamState>('connecting');
-  const containerRef = useRef<HTMLPreElement>(null);
-  const stickToBottom = useRef(true);
-  // onEnd en una ref: si el padre pasa una función nueva en cada render, no se reabre el stream.
-  const onEndRef = useRef(onEnd);
-  useEffect(() => {
-    onEndRef.current = onEnd;
+// - El padre lo monta con key={deploymentId}: un visor por deploy, que empieza vacío.
+export function LogViewer({ deploymentId, onEnd }: { deploymentId: string; onEnd: () => void }) {
+  const stream = useLogStream(api.deploymentLogsUrl(deploymentId), {
+    live: false,
+    maxLines: MAX_LINES,
+    onEnd,
   });
-
-  // Un visor por deploy: el padre lo monta con key={deploymentId}, así que el estado empieza vacío.
-  useEffect(() => {
-    const source = new EventSource(api.deploymentLogsUrl(deploymentId));
-    source.onopen = () => setState('open');
-    source.addEventListener('line', (event) => {
-      setLines((previous) => [...previous, event.data]);
-    });
-    // El servidor pasó al log guardado en la BD: descartamos lo recibido para no duplicar líneas.
-    source.addEventListener('reset', () => setLines([]));
-    source.addEventListener('end', (event) => {
-      // Imprescindible cerrar: si no, EventSource reconectaría para siempre al cerrar el servidor.
-      source.close();
-      setState('ended');
-      const { status } = JSON.parse(event.data) as { status: DeploymentStatus };
-      onEndRef.current?.(status);
-    });
-    source.onerror = () => {
-      // Error de red o respuesta no válida (401, 404...). Si el navegador no va a reintentar
-      // (CLOSED), no hay nada más que hacer; si está reconectando, lo indicamos.
-      setState(source.readyState === EventSource.CLOSED ? 'ended' : 'reconnecting');
-    };
-    return () => source.close();
-  }, [deploymentId]);
-
-  useEffect(() => {
-    const element = containerRef.current;
-    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
-  }, [lines]);
-
-  function handleScroll() {
-    const element = containerRef.current;
-    if (!element) return;
-    stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
-  }
-
+  const { lines, dropped, state } = stream;
   return (
     <div className="overflow-hidden rounded-lg border">
-      <div className="bg-muted/50 text-muted-foreground flex items-center justify-between border-b px-3 py-1.5 text-xs">
+      <div className="bg-muted/50 text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
         <span>Log del build</span>
-        <span className="flex items-center gap-1.5">
-          {state !== 'ended' && <Loader2 className="size-3 animate-spin" />}
-          {state === 'connecting' && 'Conectando…'}
-          {state === 'open' && 'En directo'}
-          {state === 'reconnecting' && 'Reconectando…'}
-          {state === 'ended' && `${lines.length} líneas`}
-        </span>
+        <StreamStatus stream={stream} ended={`${formatNumber(dropped + lines.length)} líneas`} />
       </div>
-      <pre
-        ref={containerRef}
-        onScroll={handleScroll}
-        className="h-[28rem] overflow-auto bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100"
-        aria-live="polite"
+      <LogPane
+        label="Log del build"
+        lines={lines}
+        className="h-[28rem] bg-zinc-950 p-3 text-zinc-100"
       >
-        {lines.length === 0 && state !== 'ended' && (
-          <span className="text-zinc-500">Esperando al worker…</span>
+        {lines.length === 0 && (
+          <span className="text-zinc-400">
+            {state === 'ended' && 'Sin líneas de log.'}
+            {state === 'lost' && 'No se ha podido leer el log.'}
+            {state !== 'ended' && state !== 'lost' && 'Esperando al worker…'}
+          </span>
         )}
-        {lines.length === 0 && state === 'ended' && (
-          <span className="text-zinc-500">Sin líneas de log.</span>
-        )}
-        {lines.map((line, index) => (
-          <div key={index} className={line.startsWith('==> ') ? 'text-sky-300' : undefined}>
-            {line || ' '}
+        {dropped > 0 && (
+          <div className="text-zinc-400">
+            Solo se muestran las últimas {formatNumber(MAX_LINES)} líneas.
           </div>
-        ))}
-      </pre>
+        )}
+        <LogLines lines={lines} dropped={dropped} />
+      </LogPane>
     </div>
+  );
+}
+
+// memo: los cambios de estado de la conexión no vuelven a recorrer miles de líneas.
+const LogLines = memo(function LogLines({ lines, dropped }: { lines: string[]; dropped: number }) {
+  return lines.map((line, index) => (
+    // El número de línea dentro del log completo: no cambia al recortar por arriba.
+    <div key={dropped + index} className={line.startsWith('==> ') ? 'text-sky-300' : undefined}>
+      {line || ' '}
+    </div>
+  ));
+});
+
+// Caja con desplazamiento para un log. Baja sola con cada línea nueva, salvo que se haya subido a leer algo.
+// Se puede recorrer con el teclado (tabIndex) y no es una región viva: un lector de pantalla intentaría leer
+// cientos de líneas. De los cambios de estado avisa StreamStatus.
+export function LogPane({
+  label,
+  lines,
+  className,
+  children,
+}: {
+  label: string;
+  lines: string[];
+  className: string;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLPreElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [lines]);
+  return (
+    <pre
+      ref={ref}
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        stick.current = scrollHeight - scrollTop - clientHeight < 40;
+      }}
+      className={`focus-visible:ring-ring overflow-auto font-mono text-xs leading-relaxed outline-none focus-visible:ring-[3px] focus-visible:ring-inset ${className}`}
+    >
+      {children}
+    </pre>
+  );
+}
+
+// Estado de la conexión de un log. Distingue «cortado» de «terminado» y, si está cortado, dice por qué.
+export function StreamStatus({ stream, ended }: { stream: LogStream; ended: string }) {
+  const { state, problem, reconnect } = stream;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      <span role="status" className="flex min-w-0 items-center gap-1.5">
+        {state !== 'ended' && state !== 'lost' && <Loader2 className="size-3 animate-spin" />}
+        {state === 'connecting' && 'Conectando…'}
+        {state === 'open' && 'En directo'}
+        {state === 'reconnecting' && 'Reconectando…'}
+        {state === 'lost' && (
+          <span className="text-red-700 dark:text-red-300">Conexión perdida: {problem}</span>
+        )}
+        {state === 'ended' && ended}
+      </span>
+      {state === 'lost' && (
+        <Button variant="outline" size="xs" className="text-foreground" onClick={reconnect}>
+          Reconectar
+        </Button>
+      )}
+    </span>
   );
 }

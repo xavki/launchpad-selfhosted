@@ -10,7 +10,7 @@ const STATUS: Record<DeploymentStatus, { label: string; className: string; icon:
     className: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
     icon: Loader2,
   },
-  // Solo deploys de la Fase 2: imagen construida que nunca llegó a ejecutarse.
+  // Solo deploys antiguos: imagen construida que nunca llegó a ejecutarse.
   built: {
     label: 'Construido',
     className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
@@ -18,7 +18,7 @@ const STATUS: Record<DeploymentStatus, { label: string; className: string; icon:
   },
   starting: {
     label: 'Arrancando',
-    className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    className: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
     icon: Loader2,
   },
   running: {
@@ -27,7 +27,11 @@ const STATUS: Record<DeploymentStatus, { label: string; className: string; icon:
     icon: Play,
   },
   stopped: { label: 'Detenido', className: 'bg-secondary text-muted-foreground', icon: CircleStop },
-  failed: { label: 'Fallido', className: 'bg-destructive/15 text-destructive', icon: XCircle },
+  failed: {
+    label: 'Fallido',
+    className: 'bg-destructive/15 text-red-700 dark:text-destructive',
+    icon: XCircle,
+  },
   // Push descartado a propósito (proyecto parado o deploy automático pausado): no es un fallo.
   discarded: {
     label: 'Descartado',

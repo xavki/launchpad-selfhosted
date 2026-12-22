@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
 import { and, eq, gt, lt } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 import { adminUser, session, type Db } from '@launchpad/db';
 
 // Prefijo __Host-: el navegador solo acepta la cookie si es Secure, con Path=/ y SIN Domain. Así
@@ -34,4 +36,24 @@ export async function findSessionUser(db: Db, token: string) {
 
 export async function deleteSession(db: Db, token: string): Promise<void> {
   await db.delete(session).where(eq(session.tokenHash, hashToken(token)));
+}
+
+// La sesión se comprueba al abrir un stream de logs, pero el stream puede seguir abierto horas. Esto llama a
+// `close` cuando la sesión se cierra o caduca. Va en su propio temporizador y no en el latido del stream,
+// que no llega a ejecutarse mientras no paran de entrar líneas.
+export function closeWhenSessionEnds(
+  request: FastifyRequest,
+  raw: ServerResponse,
+  close: () => void,
+  everyMs: number,
+): void {
+  const token = request.cookies[SESSION_COOKIE] ?? '';
+  const timer = setInterval(async () => {
+    // Si la BD no responde no se sabe si la sesión vale: se vuelve a mirar en el siguiente turno.
+    const user = await findSessionUser(request.server.db, token).catch(() => undefined);
+    if (user !== null && !raw.destroyed) return;
+    clearInterval(timer);
+    close();
+  }, everyMs);
+  raw.once('close', () => clearInterval(timer));
 }

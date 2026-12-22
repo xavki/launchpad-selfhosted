@@ -103,7 +103,7 @@ describe('git', () => {
   it('un repo inexistente falla rápido, sin quedarse esperando credenciales', async () => {
     const started = Date.now();
     const result = await cloneRepo(
-      'https://github.com/xavki/este-repo-no-existe-launchpad-test',
+      'https://github.com/octocat/este-repo-no-existe-launchpad-test',
       'main',
       join(dir, 'dest'),
       () => {},

@@ -1,22 +1,90 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Rocket } from 'lucide-react';
+import type { SessionInfo } from '@launchpad/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { ErrorText } from '@/components/error-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ThemeToggle } from '@/components/theme-toggle';
-import { api, errorMessage } from '@/lib/api';
+import { api } from '@/lib/api';
 
 export function LoginPage() {
   const queryClient = useQueryClient();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  return (
+    <main className="relative flex min-h-screen items-center justify-center p-4">
+      <title>Entrar · Launchpad</title>
+      <div className="absolute top-4 right-4">
+        <ThemeToggle />
+      </div>
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>
+            <h1 className="flex items-center gap-2 text-xl">
+              <Rocket className="size-5" /> Launchpad
+            </h1>
+          </CardTitle>
+          <CardDescription>Accede al panel de administración</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LoginForm autoFocus onLogin={(session) => queryClient.setQueryData(['me'], session)} />
+        </CardContent>
+      </Card>
+    </main>
+  );
+}
 
-  const login = useMutation({
-    mutationFn: api.login,
-    onSuccess: (session) => queryClient.setQueryData(['me'], session),
-  });
+// La sesión ha caducado con el panel abierto. Se vuelve a entrar en un diálogo, sin desmontar lo que hay
+// detrás. No se puede cerrar de otra forma, y el fondo es opaco: sin sesión no se enseñan los datos.
+export function SessionExpiredDialog({ open, username }: { open: boolean; username: string }) {
+  const queryClient = useQueryClient();
+  return (
+    <Dialog open={open}>
+      <DialogContent
+        showCloseButton={false}
+        overlayClassName="bg-background"
+        className="sm:max-w-sm"
+      >
+        <DialogHeader>
+          <DialogTitle>Tu sesión ha caducado</DialogTitle>
+          <DialogDescription>
+            Vuelve a entrar para seguir donde estabas: lo que tenías a medias no se ha perdido.
+          </DialogDescription>
+        </DialogHeader>
+        <LoginForm
+          initialUsername={username}
+          onLogin={(session) => {
+            queryClient.setQueryData(['me'], session);
+            // Lo que se haya intentado cargar mientras tanto ha fallado con un 401.
+            void queryClient.invalidateQueries();
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LoginForm({
+  onLogin,
+  initialUsername = '',
+  autoFocus = false,
+}: {
+  onLogin: (session: SessionInfo) => void;
+  initialUsername?: string;
+  // En el diálogo no hace falta: ya lleva él el foco al primer campo.
+  autoFocus?: boolean;
+}) {
+  const [username, setUsername] = useState(initialUsername);
+  const [password, setPassword] = useState('');
+  const login = useMutation({ mutationFn: api.login, onSuccess: onLogin });
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -24,53 +92,34 @@ export function LoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center p-4">
-      <div className="absolute top-4 right-4">
-        <ThemeToggle />
+    <form onSubmit={onSubmit} className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="username">Usuario</Label>
+        <Input
+          id="username"
+          autoComplete="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          required
+          autoFocus={autoFocus}
+        />
       </div>
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-xl">
-            <Rocket className="size-5" /> Launchpad
-          </CardTitle>
-          <CardDescription>Accede al panel de administración</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="username">Usuario</Label>
-              <Input
-                id="username"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                autoFocus
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Contraseña</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            {login.isError && (
-              <p role="alert" className="text-destructive text-sm">
-                {errorMessage(login.error)}
-              </p>
-            )}
-            <Button type="submit" className="w-full" disabled={login.isPending}>
-              {login.isPending && <Loader2 className="animate-spin" />}
-              Entrar
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+      <div className="space-y-2">
+        <Label htmlFor="password">Contraseña</Label>
+        <Input
+          id="password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+      </div>
+      <ErrorText error={login.error} />
+      <Button type="submit" className="w-full" disabled={login.isPending}>
+        {login.isPending && <Loader2 className="animate-spin" />}
+        Entrar
+      </Button>
+    </form>
   );
 }

@@ -8,10 +8,10 @@
 #   LP_PORT=443         puerto HTTPS que publica Caddy (el LP_HTTPS_PORT del .env)
 #   LP_BLOCK_DNAT=0     1 = añade también la regla DNAT (ver más abajo). Desactivada por defecto.
 #
-# Alcance: todas las reglas de aislamiento afectan SOLO a tráfico que entra por las interfaces lp-* (redes
-# de las apps) y ld-* (redes de las BD gestionadas), que crea el worker. Las redes de Launchpad (lp-control,
-# lp-data) y las de otros servicios usan interfaces br-<id> y no se ven afectadas. La única regla que toca
-# otro tráfico es la del puerto HTTPS, y solo si hace falta (ver port_rule).
+# Alcance: las reglas de aislamiento afectan a tráfico que entra por las interfaces lp-* (redes de las apps)
+# y ld-* (redes de las BD gestionadas), que crea el worker. Las redes de Launchpad (lp-control, lp-data) y las
+# de otros servicios usan interfaces br-<id> y no se ven afectadas. Solo dos reglas tocan otro tráfico: la que
+# cierra los metadatos de la nube a docker0 (los builds) y la del puerto HTTPS, si hace falta (ver port_rule).
 #
 # Vuelta atrás: `remove` quita SOLO estas reglas (iptables -D). Nunca uses iptables-restore en caliente
 # con una copia antigua: sustituiría también las reglas que crean Docker y otros servicios.
@@ -23,10 +23,13 @@ case "$LP_PORT" in '' | *[!0-9]*) echo "launchpad-iptables: LP_PORT inválido" >
 
 # Las apps no llegan a servicios del host (SSH, Docker...), ni por la red de su BD gestionada, ni a los
 # metadatos de la nube, ni a la red de control (Admin API de Caddy).
+# Los builds corren en docker0, la red por defecto de Docker: ahí solo se cierran los metadatos, que pueden dar
+# credenciales del servidor. Solo el puerto 80: en Oracle Cloud esa misma dirección es también el DNS.
 ISOLATION_RULES='INPUT -i lp-+ -j DROP
 INPUT -i ld-+ -j DROP
 DOCKER-USER -i lp-+ -d 169.254.0.0/16 -j DROP
-DOCKER-USER -i lp-+ -d 10.201.0.0/24 -j DROP'
+DOCKER-USER -i lp-+ -d 10.201.0.0/24 -j DROP
+DOCKER-USER -i docker0 -d 169.254.169.254 -p tcp --dport 80 -j DROP'
 # Las apps no llegan a puertos PUBLICADOS de otros contenedores del host. Opcional: también corta las
 # llamadas de una app a otra app (o a otro servicio del servidor) por su dominio público (hairpin).
 DNAT_RULE='DOCKER-USER -i lp-+ -m conntrack --ctstate DNAT -j DROP'
@@ -79,7 +82,7 @@ remove() {
 
 status() {
   iptables -S INPUT | grep -E -- '-i l[pd]-\+|--comment launchpad' || true
-  iptables -S DOCKER-USER | grep -E -- '-i lp-\+' || true
+  iptables -S DOCKER-USER | grep -E -- '-i lp-\+|169\.254\.169\.254' || true
 }
 
 case "${1:-add}" in

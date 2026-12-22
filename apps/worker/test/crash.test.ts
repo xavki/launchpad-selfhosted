@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ import {
 } from './helpers';
 
 // CAÍDAS REALES del worker: se arranca el worker de verdad (src/index.ts) como PROCESO aparte, se le
-// encola un deploy de un repo real (xavki/portfolio, clonado de GitHub) y se le mata con SIGKILL
+// encola un deploy de un repo real (octocat/Spoon-Knife, clonado de GitHub) y se le mata con SIGKILL
 // (kill -9: sin catch, sin finally, sin cierre ordenado) en mitad del cambio de versión. Después se
 // arranca otro worker y se comprueba que su recuperación de arranque deja todo coherente.
 //
@@ -49,13 +50,16 @@ interface Worker {
   waitFor(pattern: RegExp, timeoutMs?: number): Promise<void>;
 }
 
-function startWorker(pauseAt?: 'beforeSwitch' | 'afterSwitch' | 'afterCommit'): Worker {
+function startWorker(
+  pauseAt?: 'beforeSwitch' | 'afterSwitch' | 'afterCommit',
+  databaseUrl = testDatabaseUrl(),
+): Worker {
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: WORKER_DIR,
     env: {
       ...process.env,
       NODE_ENV: 'test',
-      DATABASE_URL: testDatabaseUrl(),
+      DATABASE_URL: databaseUrl,
       REDIS_URL: testRedisUrl(),
       BASE_DOMAIN: TEST.baseDomain,
       CADDY_ADMIN_URL: ADMIN_URL,
@@ -136,6 +140,31 @@ async function stopWorker(worker: Worker) {
   await exited;
 }
 
+// Un paso intermedio hasta Postgres. Al cortarlo, para quien lo usa es como si Postgres se hubiera parado.
+async function stoppablePostgres() {
+  const real = new URL(testDatabaseUrl());
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    const upstream = connect(Number(real.port || 5432), real.hostname);
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => [client, upstream].forEach((end) => end.destroy()));
+    }
+    client.pipe(upstream).pipe(client);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = new URL(real);
+  url.host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    url: url.href,
+    stop() {
+      server.close();
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
+
 async function load(id: string): Promise<DeploymentRow> {
   const [row] = await db.select().from(deployment).where(eq(deployment.id, id));
   return row!;
@@ -186,7 +215,7 @@ beforeAll(async () => {
   queue = new Queue<JobData>(BUILD_QUEUE, { connection: queueRedis });
   const proj = await insertProject(db, {
     subdomain: SUBDOMAIN,
-    repoUrl: 'https://github.com/xavki/portfolio',
+    repoUrl: 'https://github.com/octocat/Spoon-Knife',
     branch: 'main',
     port: 8080,
   });
@@ -327,4 +356,27 @@ describe('kill -9 del worker en mitad de un cambio de versión', () => {
     expect((await httpViaCaddy(projectHostName(SUBDOMAIN))).status).toBe(200);
     await stopWorker(restarted);
   });
+});
+
+describe('parar el worker con un job en curso', () => {
+  // En Windows no hay SIGTERM: Node mata el proceso en el acto.
+  it.skipIf(process.platform === 'win32')(
+    'lo espera, pero no si Postgres ya se ha parado: sería esperar a algo que no vuelve hasta que él termine',
+    async () => {
+      const postgres = await stoppablePostgres();
+      const worker = startWorker('beforeSwitch', postgres.url);
+      await worker.waitFor(/escuchando la cola/);
+      await newDeployment();
+      await worker.waitFor(/PAUSA beforeSwitch/);
+      const exited = new Promise((resolve) => worker.child.once('exit', resolve));
+      worker.child.kill('SIGTERM');
+      await worker.waitFor(/SIGTERM recibido/);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      expect(worker.child.exitCode).toBeNull();
+
+      postgres.stop();
+      const late = new Promise((resolve) => setTimeout(resolve, 20_000, 'sigue esperando'));
+      expect(await Promise.race([exited, late])).toBe(1);
+    },
+  );
 });

@@ -39,7 +39,7 @@ services:
   # Caddy de Launchpad (la misma imagen que en producción). En local escucha solo en 127.0.0.1:
   #   panel → http://launchpad.localhost:8080   ·   apps → http://<subdominio>.localhost:8080
   # LP_TLS_MODE=staging (con CLOUDFLARE_API_TOKEN y LP_ACME_EMAIL en .env) pide el certificado comodín
-  # de pruebas de Let's Encrypt por DNS-01 y sirve HTTPS en 127.0.0.1:8443 (ver docs/deploy.md).
+  # de pruebas de Let's Encrypt por DNS-01 y sirve HTTPS en 127.0.0.1:8443 (ver docs/development.md).
   caddy:
     build: ./infra/caddy
     image: launchpad-caddy:dev

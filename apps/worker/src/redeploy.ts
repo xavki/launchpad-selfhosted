@@ -1,5 +1,5 @@
 import { and, eq, inArray, notExists } from 'drizzle-orm';
-import { deployment, project, type Db } from '@launchpad/db';
+import { deployment, managedDatabase, project, type Db } from '@launchpad/db';
 import { ACTIVE_DEPLOYMENT_STATUSES } from '@launchpad/shared';
 
 // Pushes que llegaron mientras otro deploy estaba en marcha: la API marca `redeploy_requested` y aquí
@@ -26,6 +26,18 @@ export async function consumeRedeploy(
         eq(project.id, projectId),
         eq(project.redeployRequested, true),
         eq(project.autoDeploy, true),
+        // Mientras se restaura o importa su BD, el push sigue pendiente (lo consumirá el tick).
+        notExists(
+          db
+            .select({ id: managedDatabase.projectId })
+            .from(managedDatabase)
+            .where(
+              and(
+                eq(managedDatabase.projectId, projectId),
+                inArray(managedDatabase.operation, ['restore', 'import']),
+              ),
+            ),
+        ),
       ),
     )
     .returning();

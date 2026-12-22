@@ -70,7 +70,7 @@ function expectNoWorkerSecrets(env: NodeJS.ProcessEnv) {
 
 describe('entorno de los procesos hijos (spawn interceptado)', () => {
   it('cloneRepo lanza git con el entorno de gitEnv(), sin los secretos del worker', async () => {
-    await cloneRepo('https://github.com/xavki/fixture', 'main', '/tmp/no-se-usa', () => {});
+    await cloneRepo('https://github.com/usuario/fixture', 'main', '/tmp/no-se-usa', () => {});
     const env = lastEnv('git');
     expectNoWorkerSecrets(env);
     expect(env.GIT_TERMINAL_PROMPT).toBe('0');
@@ -101,7 +101,7 @@ describe('entorno de los procesos hijos (spawn interceptado)', () => {
   it('con token (repo privado): va solo en el entorno, como cabecera para github.com, nunca en los argumentos', async () => {
     const token = 'github_pat_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
     await cloneRepo(
-      'https://github.com/xavki/privado',
+      'https://github.com/usuario/privado',
       'main',
       '/tmp/no-se-usa',
       () => {},
@@ -110,7 +110,7 @@ describe('entorno de los procesos hijos (spawn interceptado)', () => {
     );
     const call = calls.filter((c) => c.command === 'git').at(-1)!;
     expect(call.args.join(' ')).not.toContain(token);
-    expect(call.args).toContain('https://github.com/xavki/privado');
+    expect(call.args).toContain('https://github.com/usuario/privado');
     const env = call.env!;
     expectNoWorkerSecrets(env);
     expect(env.GIT_CONFIG_COUNT).toBe('1');
@@ -121,7 +121,7 @@ describe('entorno de los procesos hijos (spawn interceptado)', () => {
   });
 
   it('sin token no se añade ninguna cabecera', async () => {
-    await cloneRepo('https://github.com/xavki/publico', 'main', '/tmp/no-se-usa', () => {});
+    await cloneRepo('https://github.com/usuario/publico', 'main', '/tmp/no-se-usa', () => {});
     const env = lastEnv('git');
     expect(env.GIT_CONFIG_COUNT).toBeUndefined();
     expect(env.GIT_CONFIG_VALUE_0).toBeUndefined();
