@@ -12,17 +12,17 @@
   },
   "devDependencies": {
     "@types/dockerode": "^4.0.2",
-    "tsdown": "^0.23.7",
-    "tsx": "^4.23.15"
+    "tsdown": "^0.23.11",
+    "tsx": "^4.23.16"
   },
   "dependencies": {
     "@launchpad/db": "workspace:*",
     "@launchpad/shared": "workspace:*",
-    "bullmq": "^6.7.10",
+    "bullmq": "^6.9.0",
     "dockerode": "^5.0.1",
     "drizzle-orm": "^0.45.4",
-    "ioredis": "^6.1.0",
-    "postgres": "^4.1.1",
+    "ioredis": "^6.2.0",
+    "postgres": "^4.3.0",
     "zod": "^4.6.7"
   }
 }
