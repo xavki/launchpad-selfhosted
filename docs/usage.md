@@ -1,177 +1,177 @@
-# Guía de uso
+# Usage guide
 
-Para después de [instalar](install.md). Cada apartado se puede leer suelto.
+For after [installing](install.md). Each section can be read on its own.
 
-- **Publicar:** [crear un proyecto](#crear-un-proyecto) · [qué repositorios valen](#qué-repositorios-valen) ·
-  [repos privados](#repos-privados) · [desplegar](#desplegar) · [con cada push](#desplegar-con-cada-push) ·
-  [volver atrás](#volver-a-una-versión-anterior)
-- **Configurar una app:** [variables](#variables-de-entorno) · [migraciones, etapas y límites](#apps-completas) ·
-  [bases de datos](#bases-de-datos)
-- **Vigilar:** [estado, logs y alertas](#estado-logs-y-alertas) · [el servidor](#el-servidor) ·
-  [rutas externas](#rutas-externas)
-- **Cuenta y proyectos:** [tu contraseña](#tu-contraseña) · [parar, editar y borrar](#parar-editar-y-borrar)
+- **Publish:** [create a project](#create-a-project) · [which repositories work](#which-repositories-work) ·
+  [private repos](#private-repos) · [deploy](#deploy) · [on every push](#deploy-on-every-push) ·
+  [go back](#go-back-to-a-previous-version)
+- **Configure an app:** [variables](#environment-variables) · [migrations, stages and limits](#full-apps) ·
+  [databases](#databases)
+- **Watch:** [status, logs and alerts](#status-logs-and-alerts) · [the server](#the-server) ·
+  [external routes](#external-routes)
+- **Account and projects:** [your password](#your-password) · [stop, edit and delete](#stop-edit-and-delete)
 
-## Crear un proyecto
+## Create a project
 
-Un proyecto une una rama de un repositorio con un subdominio. En **Proyectos**, pulsa **Nuevo proyecto**:
+A project links a branch of a repository to a subdomain. In **Projects**, press **New project**:
 
-| Campo                 | Qué poner                                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Nombre                | Minúsculas, números y guiones. Único.                                                                         |
-| Repositorio de GitHub | `https://github.com/usuario/repo`. Solo GitHub.                                                               |
-| Rama                  | La que se publica. Por defecto, `main`.                                                                       |
-| Subdominio            | La app quedará en `https://<subdominio>.example.com`.                                                         |
-| Puerto interno        | Launchpad se lo pasa a la app en la variable `PORT`. Déjalo en 3000, salvo que tu `Dockerfile` use otro fijo. |
-| Ruta del healthcheck  | La página que tiene que responder bien antes de publicar una versión. Por defecto, `/`.                       |
+| Field             | What to enter                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| Name              | Lowercase letters, numbers and hyphens. Unique.                                                              |
+| GitHub repository | `https://github.com/user/repo`. GitHub only.                                                                 |
+| Branch            | The one that gets published. Default: `main`.                                                                |
+| Subdomain         | The app will be at `https://<subdomain>.example.com`.                                                        |
+| Internal port     | Launchpad passes it to the app in the `PORT` variable. Leave 3000 unless your `Dockerfile` uses a fixed one. |
+| Healthcheck path  | The page that must respond correctly before a version is published. Default: `/`.                            |
 
-_Avanzado_ es para apps con migraciones, etapas o más memoria: [Apps completas](#apps-completas).
+_Advanced_ is for apps with migrations, stages or more memory: [Full apps](#full-apps).
 
-## Qué repositorios valen
+## Which repositories work
 
-Launchpad mira la **raíz** del repo y usa lo primero que encuentre:
+Launchpad looks at the **root** of the repo and uses the first thing it finds:
 
-| Si hay…                                | Hace esto                                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `Dockerfile`                           | Lo construye tal cual.                                                                           |
-| `package.json` con script `start`      | Instala, ejecuta `build` si existe y arranca con `start`. Node 24.                               |
-| `package.json` solo con script `build` | Ejecuta `build` y sirve la carpeta `dist/`. Las rutas desconocidas devuelven `index.html` (SPA). |
-| `index.html`                           | Publica **todo** el repo como sitio estático, salvo `.git` y lo que excluya tu `.dockerignore`.  |
+| If there is…                           | It does this                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `Dockerfile`                           | Builds it as is.                                                                                     |
+| `package.json` with a `start` script   | Installs, runs `build` if it exists and starts with `start`. Node 24.                                |
+| `package.json` with only a `build` one | Runs `build` and serves the `dist/` folder. Unknown paths return `index.html` (SPA).                 |
+| `index.html`                           | Publishes the **whole** repo as a static site, except `.git` and what your `.dockerignore` excludes. |
 
-Usa pnpm, Yarn o npm según el fichero de bloqueo que encuentre. Para lo demás (Python, Go, PHP, otra versión de Node, un
-proyecto en una subcarpeta…) añade un `Dockerfile` en la raíz. Launchpad nunca cambia los ficheros de tu repo.
+It uses pnpm, Yarn or npm depending on the lock file it finds. For anything else (Python, Go, PHP, another Node version,
+a project in a subfolder…) add a `Dockerfile` at the root. Launchpad never changes the files in your repo.
 
-**Lo que tiene que cumplir tu app:**
+**What your app must do:**
 
-- **Escuchar en el puerto de la variable `PORT` y en todas las interfaces** (`0.0.0.0`). Si solo escucha en `localhost`,
-  los visitantes verán un error 502.
-- **No ejecutarse como `root`.** Un `Dockerfile` propio debe terminar con `USER node`, `USER 1000` o similar. Si no, no se
-  publica.
-- **No guardar nada en su disco.** Las apps no tienen volúmenes: cada despliegue empieza con un contenedor limpio. Usa una
-  [base de datos](#bases-de-datos) o un almacenamiento externo.
-- **Hablar HTTP**, sin certificado: el HTTPS lo pone Launchpad. No se pueden publicar otros puertos.
+- **Listen on the port in the `PORT` variable and on all interfaces** (`0.0.0.0`). If it only listens on `localhost`,
+  visitors will see a 502 error.
+- **Not run as `root`.** Your own `Dockerfile` must end with `USER node`, `USER 1000` or similar. Otherwise it is not
+  published.
+- **Store nothing on its disk.** Apps have no volumes: every deploy starts with a clean container. Use a
+  [database](#databases) or external storage.
+- **Speak HTTP**, without a certificate: Launchpad provides HTTPS. No other ports can be published.
 
-## Repos privados
+## Private repos
 
-1. En GitHub: _Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token_.
-   - _Repository access_: **Only select repositories**, y elige solo ese repo.
-   - _Permissions_: **Contents: Read-only**, nada más.
-   - Ponle caducidad y apúntala: cuando caduque, los despliegues fallarán.
-2. En el proyecto, en _Repositorio privado_, pega el token y pulsa **Guardar token**. No se puede volver a ver, solo
-   reemplazar o quitar.
-3. Despliega. El log dice `Clonando … con el token del repo privado`.
+1. On GitHub: _Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token_.
+   - _Repository access_: **Only select repositories**, and choose only that repo.
+   - _Permissions_: **Contents: Read-only**, nothing else.
+   - Give it an expiry date and note it: when it expires, deploys will fail.
+2. In the project, under _Private repository_, paste the token and press **Save token**. It cannot be seen again, only
+   replaced or removed.
+3. Deploy. The log says it is cloning with the private repo token.
 
-## Desplegar
+## Deploy
 
-Pulsa **Desplegar**. Verás el log en directo. Con la estrategia por defecto, esto es lo que pasa:
+Press **Deploy**. You will see the log live. With the default strategy, this is what happens:
 
 ```mermaid
 flowchart LR
-  A["Clonar la rama"] --> B["Construir la imagen"] --> C["Arrancar la versión nueva"] --> D{"¿Responde?"}
-  D -->|"Sí"| E["Recibe las visitas"] --> F["Se para la anterior"]
-  D -->|"No"| G["Fallido: sigue la anterior"]
+  A["Clone the branch"] --> B["Build the image"] --> C["Start the new version"] --> D{"Responds?"}
+  D -->|"Yes"| E["Receives visits"] --> F["The old one stops"]
+  D -->|"No"| G["Failed: the old one stays"]
 ```
 
-Si algo falla, tu web sigue como estaba, y el motivo está al final del log. Los más habituales:
-[Un despliegue falla](troubleshooting.md#un-despliegue-falla).
+If something fails, your site stays as it was, and the reason is at the end of the log. The most common ones:
+[A deploy fails](troubleshooting.md#a-deploy-fails).
 
-Los despliegues van de uno en uno en todo el servidor: si hay otro en marcha, el tuyo espera «En cola».
+Deploys run one at a time on the whole server: if another is running, yours waits as "Queued".
 
-| Estado       | Significa                                                              |
-| ------------ | ---------------------------------------------------------------------- |
-| En cola      | Espera su turno.                                                       |
-| Construyendo | Clonando y construyendo. Tiene 15 minutos.                             |
-| Arrancando   | La versión nueva está en marcha y se comprueba que responde.           |
-| En marcha    | Es la que reciben los visitantes.                                      |
-| Detenido     | Estuvo en marcha y ya no. Si conserva su imagen, puedes volver a ella. |
-| Fallido      | No se publicó.                                                         |
-| Descartado   | Un push con el proyecto parado o los despliegues automáticos en pausa. |
+| Status    | Meaning                                                                        |
+| --------- | ------------------------------------------------------------------------------ |
+| Queued    | Waiting for its turn.                                                          |
+| Building  | Cloning and building. It has 15 minutes.                                       |
+| Starting  | The new version is running and being checked for a response.                   |
+| Running   | The one visitors get.                                                          |
+| Stopped   | It was running and no longer is. If it keeps its image, you can go back to it. |
+| Failed    | It was not published.                                                          |
+| Discarded | A push with the project stopped or automatic deploys paused.                   |
 
-### Cómo sabe que una versión está lista
+### How it knows a version is ready
 
-Tiene 60 segundos para responder. Qué se le pide depende de la app, y lo dice la página del despliegue:
+It has 60 seconds to respond. What is asked of it depends on the app, and the deploy page says which:
 
-| Tu repo                        | Comprobación                                                                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Sin `Dockerfile`               | La ruta del healthcheck tiene que responder 2xx o 3xx.                                                     |
-| `Dockerfile` con `HEALTHCHECK` | Manda el tuyo.                                                                                             |
-| `Dockerfile` sin `HEALTHCHECK` | Se pide `/` por HTTP y vale cualquier respuesta, incluso un error. Añade un `HEALTHCHECK` para afinar más. |
+| Your repo                          | Check                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Without a `Dockerfile`             | The healthcheck path must answer 2xx or 3xx.                                                           |
+| `Dockerfile` with `HEALTHCHECK`    | Yours decides.                                                                                         |
+| `Dockerfile` without `HEALTHCHECK` | `/` is requested over HTTP and any response counts, even an error. Add a `HEALTHCHECK` to be stricter. |
 
-### Sin corte o con corte breve
+### No downtime or short downtime
 
-En _Editar → Avanzado → Estrategia de cambio de versión_:
+In _Edit → Advanced → Version switch strategy_:
 
-- **Sin corte (zero-downtime)**, la de por defecto. La versión nueva arranca mientras la anterior sigue sirviendo. Durante
-  unos segundos conviven las dos contra la misma base de datos: haz migraciones compatibles con la versión anterior
-  (primero añadir; quitar, en un despliegue posterior).
-- **Recrear (corte breve)**, para apps que no admiten dos copias a la vez. Para la anterior antes de arrancar la nueva. La
-  web responde 502 desde ese momento hasta que la nueva está lista, y eso **incluye las migraciones**: si tardan cinco
-  minutos, son cinco minutos sin web. Si algo falla antes de publicarse, la anterior vuelve a arrancar.
+- **No downtime (zero-downtime)**, the default. The new version starts while the old one keeps serving. For a few seconds
+  both run against the same database: make migrations compatible with the previous version (add first; remove in a later
+  deploy).
+- **Recreate (short downtime)**, for apps that cannot run two copies at once. It stops the old one before starting the new
+  one. The site answers 502 from then until the new one is ready, and that **includes migrations**: if they take five
+  minutes, that is five minutes without a site. If something fails before publishing, the old one starts again.
 
-Con las dos, cada cambio de versión de cualquier app corta un instante las conexiones abiertas (WebSockets, SSE) de
-**todas**. El cliente debe reconectar.
+With both, every version switch of any app briefly cuts the open connections (WebSockets, SSE) of **all** of them. The
+client must reconnect.
 
-## Desplegar con cada push
+## Deploy on every push
 
-Se activa en _Webhook de GitHub_; los pasos están en la [instalación](install.md#9-desplegar-con-cada-git-push).
+It is enabled under _GitHub webhook_; the steps are in [installation](install.md#9-deploy-on-every-git-push).
 
-- Se construye el último commit de la rama en ese momento, no el que anuncia el push.
-- Varios pushes durante un despliegue se agrupan: al terminar se hace uno más, con lo último.
-- Un push a otra rama no hace nada. A un proyecto **parado**, tampoco.
-- Para dejar de desplegar solo sin borrar el webhook, desmarca _Deploy automático con cada push_.
+- The latest commit of the branch at that moment is built, not the one the push announces.
+- Several pushes during a deploy are grouped: when it ends, one more is made with the latest.
+- A push to another branch does nothing. Neither does one to a **stopped** project.
+- To stop deploying automatically without deleting the webhook, untick _Deploy automatically on every push_.
 
-_Últimas entregas_ dice qué se hizo con cada push. Si GitHub muestra un error, mira
-[El webhook responde 401](troubleshooting.md#el-webhook-responde-401).
+_Latest deliveries_ says what was done with each push. If GitHub shows an error, see
+[The webhook answers 401](troubleshooting.md#the-webhook-answers-401).
 
-## Volver a una versión anterior
+## Go back to a previous version
 
-En _Historial de deploys_, pulsa **Volver** en una versión detenida. Se ejecuta la misma imagen de entonces, sin construir
-nada.
+In _Deploy history_, press **Go back** on a stopped version. The same image from back then is run, without building
+anything.
 
-- **Los despliegues automáticos se quedan en pausa**, para que el siguiente push no deshaga la vuelta atrás. Cuando lo
-  arregles, pulsa **Reanudar deploys automáticos**.
-- **La base de datos no vuelve atrás**, y las migraciones no se deshacen. El panel avisa si hubo alguna entre medias.
-- Usa las variables de entorno de ahora, no las de entonces.
-- Solo se puede volver a versiones que llegaron a estar en marcha y que conservan su imagen: las tres últimas
-  ([cómo guardar más](configuration.md#worker-limpieza)).
+- **Automatic deploys are paused**, so the next push does not undo the rollback. When you have fixed it, press **Resume
+  automatic deploys**.
+- **The database does not go back**, and migrations are not undone. The dashboard warns if there was any in between.
+- It uses the current environment variables, not the ones from back then.
+- You can only go back to versions that were running and still keep their image: the last three
+  ([how to keep more](configuration.md#worker-cleanup)).
 
-## Variables de entorno
+## Environment variables
 
-En el proyecto, en _Variables de entorno_, pulsa **Añadir variable**, o **Importar .env** para pegar varias a la vez.
+In the project, under _Environment variables_, press **Add variable**, or **Import .env** to paste several at once.
 
-| Ámbito              | Para qué                                                         | ¿Quién puede verla?                                                                   |
-| ------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `runtime` (secreto) | Contraseñas, claves de API, la URL de una base de datos externa. | Solo la app. No se vuelve a mostrar, ni a ti.                                         |
-| `build` (pública)   | Valores que se graban al construir: `VITE_…`, `NEXT_PUBLIC_…`.   | Cualquiera que visite la web, si acaba en su JavaScript. **Nunca pongas un secreto.** |
+| Scope              | For                                                       | Who can see it?                                                                    |
+| ------------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `runtime` (secret) | Passwords, API keys, the URL of an external database.     | Only the app. It is never shown again, not even to you.                            |
+| `build` (public)   | Values baked in at build time: `VITE_…`, `NEXT_PUBLIC_…`. | Anyone visiting the site, if it ends up in its JavaScript. **Never put a secret.** |
 
-**Guardar no aplica nada.** Aparece «cambios sin aplicar» con el botón que toca:
+**Saving applies nothing.** "Unapplied changes" appears with the right button:
 
-- **Aplicar**, si solo cambiaron variables `runtime`: vuelve a arrancar la misma imagen con ellas.
-- **Desplegar de nuevo**, si cambió alguna de `build`: hay que construir otra vez.
+- **Apply**, if only `runtime` variables changed: it starts the same image again with them.
+- **Deploy again**, if any `build` one changed: it has to be built again.
 
-Conviene saber:
+Good to know:
 
-- Con un `Dockerfile` propio, declara cada variable de `build` con `ARG NOMBRE` en la etapa que la use.
-- Al importar, las que ya existen se sobrescriben y no se expanden referencias como `${OTRA}`.
-- `PORT`, `HOSTNAME`, `PATH`, `HOME` y los nombres que empiezan por `LD_`, `LAUNCHPAD_` o `LP_` están reservados.
-- En los logs que enseña el panel, los valores se sustituyen por `[oculto:NOMBRE]`. Es una ayuda, no una garantía: no se
-  ocultan los de menos de 6 caracteres ni los que la app imprima transformados.
-- Caben 100 variables por proyecto, de hasta 32 KB cada una y 64 KB en total.
+- With your own `Dockerfile`, declare each `build` variable with `ARG NAME` in the stage that uses it.
+- On import, existing ones are overwritten and references like `${OTHER}` are not expanded.
+- `PORT`, `HOSTNAME`, `PATH`, `HOME` and names starting with `LD_`, `LAUNCHPAD_` or `LP_` are reserved.
+- In the logs the dashboard shows, values are replaced with `[oculto:NAME]` (_oculto_ means hidden). It is a help, not a
+  guarantee: values shorter than 6 characters are not hidden, nor are ones the app prints transformed.
+- A project holds 100 variables, up to 32 KB each and 64 KB in total.
 
-## Apps completas
+## Full apps
 
-En _Editar → Avanzado_, para apps con un `Dockerfile` de varias etapas, migraciones o más recursos.
+In _Edit → Advanced_, for apps with a multi-stage `Dockerfile`, migrations or more resources.
 
-### Etapa del Dockerfile
+### Dockerfile stage
 
-En _Etapa del Dockerfile (build target)_, el nombre de la etapa que se publica (`FROM … AS web` → `web`). Vacío, la
-última. Si no existe, el despliegue falla y enseña las que hay.
+In _Dockerfile stage (build target)_, the name of the stage that is published (`FROM … AS web` → `web`). Empty, the last
+one. If it does not exist, the deploy fails and lists the ones there are.
 
-### Migraciones (release command)
+### Migrations (release command)
 
-Una orden que se ejecuta **una vez por despliegue**, antes de que la versión nueva reciba visitas. Si termina con error o
-se pasa de tiempo, el despliegue falla y la versión nueva no se publica.
+A command run **once per deploy**, before the new version receives visits. If it ends with an error or runs out of time,
+the deploy fails and the new version is not published.
 
-Por ejemplo, con este `Dockerfile`:
+For example, with this `Dockerfile`:
 
 ```dockerfile
 FROM node:24-alpine AS base
@@ -187,151 +187,154 @@ FROM base AS web
 CMD ["node", "server.js"]
 ```
 
-| Campo                         | Valor                              |
-| ----------------------------- | ---------------------------------- |
-| Etapa del Dockerfile          | `web`                              |
-| Etapa de la imagen de release | `migrate`                          |
-| Release command               | (vacío: usa el `CMD` de esa etapa) |
+| Field               | Value                            |
+| ------------------- | -------------------------------- |
+| Dockerfile stage    | `web`                            |
+| Release image stage | `migrate`                        |
+| Release command     | (empty: uses that stage's `CMD`) |
 
-- **Sin una etapa aparte**, deja vacía la segunda y escribe la orden en _Release command_, **un argumento por línea** y sin
-  shell: `node` en la primera línea y `scripts/migrate.js` en la segunda.
-- Recibe las mismas variables `runtime` y llega a la misma base de datos que la app. No recibe `PORT`.
-- Tiene 300 segundos; se puede cambiar entre 10 y 1800 en _Timeout del release_.
-- No se ejecuta al volver a una versión anterior ni al pulsar **Aplicar** o **Arrancar**.
+- **Without a separate stage**, leave the second one empty and write the command in _Release command_, **one argument per
+  line** and without a shell: `node` on the first line and `scripts/migrate.js` on the second.
+- It receives the same `runtime` variables and reaches the same database as the app. It does not receive `PORT`.
+- It has 300 seconds; you can set between 10 and 1800 in _Release timeout (s)_.
+- It does not run when going back to a previous version, or when pressing **Apply** or **Start**.
 
-### Límites de CPU y memoria
+### CPU and memory limits
 
-Por defecto, 0,5 CPU y 512 MB de RAM. En _CPU_ y _RAM (MB)_ puedes poner otros, hasta 2 CPU y 2048 MB
-([cómo subir ese tope](configuration.md#worker-límites-de-las-apps)).
+By default, 0.5 CPU and 512 MB of RAM. In _CPU_ and _RAM (MB)_ you can set others, up to 2 CPU and 2048 MB
+([how to raise that cap](configuration.md#worker-app-limits)).
 
-Una app que se pasa de memoria se detiene y se reinicia. Lo verás en _Monitorización_, en «Última caída», y en una alerta.
+An app that goes over memory is stopped and restarted. You will see it under _Monitoring_, in the last crash, and in an
+alert.
 
-Al cambiar límites o estrategia, la versión en marcha sigue con los de antes hasta que pulses **Aplicar**.
+When you change limits or strategy, the running version keeps the previous ones until you press **Apply**.
 
-## Bases de datos
+## Databases
 
-Un PostgreSQL 17 para cada proyecto. Solo lo alcanza su app: no tiene puertos abiertos, ni siquiera en el servidor.
+One PostgreSQL 17 per project. Only its app can reach it: it has no open ports, not even on the server.
 
-### Crear
+### Create
 
-En el proyecto, en _Base de datos_:
+In the project, under _Database_:
 
-1. Elige el tipo. **PostgreSQL 17** es lo normal; **PostgreSQL 17 + pgvector**, para búsquedas por vectores. No se puede
-   cambiar después.
-2. Deja marcado _Inyectar la URL en la app como_ `DATABASE_URL`, o cambia el nombre si tu app espera otro.
-3. Pulsa **Crear base de datos** y espera a «Lista».
-4. La app recibe la URL en el siguiente despliegue, o al pulsar **Aplicar** en las variables.
+1. Choose the type. **PostgreSQL 17** is the usual one; **PostgreSQL 17 + pgvector**, for vector search. It cannot be
+   changed later.
+2. Leave ticked the option to inject the URL into the app as `DATABASE_URL`, or change the name if your app expects
+   another.
+3. Press **Create database** and wait until it is ready.
+4. The app gets the URL on the next deploy, or when you press **Apply** on the variables.
 
-La URL se enseña sin la contraseña, porque fuera de esa app no sirve. Es sin TLS: si tu librería lo exige, desactívalo.
+The URL is shown without the password, because it is useless outside that app. It has no TLS: if your library requires
+it, turn it off.
 
-### Copiar y restaurar
+### Back up and restore
 
-- Se hace una copia diaria sola. **Copia ahora** hace otra en el momento, y **Descargar** te la da en un fichero.
-- **Restaurar** reemplaza **todos** los datos por los de la copia. Antes hace otra de lo que hay y, si algo falla, deja la
-  base de datos como estaba. Mientras dura, la app puede dar errores.
+- A daily backup is made on its own. **Back up now** makes another one right away, and **Download** gives it to you as a
+  file.
+- **Restore** replaces **all** data with the backup's. It first backs up what is there and, if something fails, leaves the
+  database as it was. While it runs, the app may return errors.
 
-> Las copias están en el mismo disco que la base de datos. Para no perderlas con el servidor, haz también la
-> [copia externa](backups.md#copia-externa).
+> Backups are on the same disk as the database. So you don't lose them with the server, also set up the
+> [external copy](backups.md#external-copy).
 
-### Importar una base de datos
+### Import a database
 
-**Importar un dump** reemplaza todos los datos por los de un fichero, con una copia previa. Solo admite el formato propio de
-`pg_dump`, de PostgreSQL 17 o anterior:
+**Import a dump** replaces all data with that of a file, with a backup beforehand. It only accepts `pg_dump`'s own format,
+from PostgreSQL 17 or earlier:
 
 ```bash
-pg_dump -Fc --no-owner --no-acl -d mi_base > copia.dump
+pg_dump -Fc --no-owner --no-acl -d my_database > copy.dump
 ```
 
-**¿Tienes un fichero `.sql`?** Cárgalo en un PostgreSQL temporal y saca de ahí el dump. Hazlo solo con ficheros de los que te
-fíes, porque un `.sql` puede contener órdenes que se ejecutan al cargarlo:
+**Do you have a `.sql` file?** Load it into a temporary PostgreSQL and take the dump from there. Only do this with files
+you trust, because a `.sql` can contain commands that run when it is loaded:
 
 ```bash
-docker run -d --name conversion -e POSTGRES_PASSWORD=temporal postgres:17-alpine
+docker run -d --name conversion -e POSTGRES_PASSWORD=temporary postgres:17-alpine
 until docker exec conversion pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
-docker exec -i conversion psql -U postgres < copia.sql
-docker exec conversion pg_dump -U postgres -Fc --no-owner --no-acl -d postgres > copia.dump
+docker exec -i conversion psql -U postgres < copy.sql
+docker exec conversion pg_dump -U postgres -Fc --no-owner --no-acl -d postgres > copy.dump
 docker rm -f -v conversion
 ```
 
-Los avisos `role "…" does not exist` son normales. Si el `.sql` crea su propia base de datos, pon su nombre en lugar del
-segundo `postgres` de la línea de `pg_dump` (`-d postgres`).
+`role "…" does not exist` warnings are normal. If the `.sql` creates its own database, put its name instead of the second
+`postgres` in the `pg_dump` line (`-d postgres`).
 
-El tamaño máximo es de 1 GB ([cómo subirlo](configuration.md#api)), y hace falta espacio libre en el servidor.
+The maximum size is 1 GB ([how to raise it](configuration.md#api)), and you need free space on the server.
 
-### Mudar la base de datos de una app
+### Move an app's database
 
-De un contenedor tuyo a una gestionada, con la app ya desplegada en Launchpad:
+From a container of yours to a managed one, with the app already deployed on Launchpad:
 
-1. En el origen, mira la versión: `docker exec <contenedor> postgres --version`. Tiene que ser 17 o anterior.
-2. En el proyecto, crea la base de datos **sin** marcar _Inyectar la URL_: la app sigue usando la suya.
-3. Para la app, para que nadie escriba entre medias, y saca el dump:
+1. At the source, check the version: `docker exec <container> postgres --version`. It must be 17 or earlier.
+2. In the project, create the database **without** ticking URL injection: the app keeps using its own.
+3. Stop the app, so nothing is written in between, and take the dump:
 
    ```bash
-   docker exec <contenedor> sh -c \
+   docker exec <container> sh -c \
      'pg_dump -Fc --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > app.dump
    ```
 
-4. **Importar un dump** → elige `app.dump`. En el registro de la base de datos deberías ver «Dump importado».
-5. Borra tu variable `DATABASE_URL`, marca _Inyectar en la app como_ y pulsa **Desplegar**.
-6. Comprueba los datos en la app. Guarda la base de datos antigua, parada, unos días antes de borrarla.
+4. **Import a dump** → choose `app.dump`. The database log should say the dump was imported.
+5. Delete your `DATABASE_URL` variable, tick the injection option and press **Deploy**.
+6. Check the data in the app. Keep the old database, stopped, for a few days before deleting it.
 
-### Contraseña, versión y borrado
+### Password, version and deletion
 
-- **Rotar contraseña** crea una nueva y vuelve a arrancar la app con ella. Durante unos segundos, sus conexiones nuevas
-  fallan.
-- **Actualizar** aparece cuando la versión de Launchpad que tienes trae un PostgreSQL 17 más reciente. Hace una copia y
-  recrea el contenedor: unos segundos sin base de datos.
-- **Pasar a otra versión mayor** no es automático: descarga una copia, borra la base de datos, créala de nuevo e importa la
-  copia. Hoy Launchpad solo incluye la 17.
-- **Borrar base de datos** pide el nombre del proyecto y ofrece una copia final, que se guarda 30 días.
+- **Rotate password** creates a new one and starts the app again with it. For a few seconds, its new connections fail.
+- **Upgrade** appears when your Launchpad version brings a newer PostgreSQL 17. It makes a backup and recreates the
+  container: a few seconds without a database.
+- **Moving to another major version** is not automatic: download a backup, delete the database, create it again and import
+  the backup. Today Launchpad only includes 17.
+- **Delete database** asks for the project name and offers a final backup, kept for 30 days.
 
-## Estado, logs y alertas
+## Status, logs and alerts
 
-En cada proyecto, _Monitorización_ enseña si está sano, sus reinicios, la CPU y la memoria de la última hora, y por qué se
-cayó la última vez. **Ver logs en directo** muestra lo que imprime la app desde las últimas 200 líneas.
+In each project, _Monitoring_ shows whether it is healthy, its restarts, CPU and memory over the last hour, and why it
+last went down. **View live logs** shows what the app prints, starting from the last 200 lines.
 
-**Alertas.** Se ven en _Alertas_ y, si lo [configuras](install.md#10-alertas-en-discord-opcional), llegan a Discord:
+**Alerts.** They appear under _Alerts_ and, if you [set it up](install.md#10-discord-alerts-optional), reach Discord:
 
-| Alerta                     | Cuándo                                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| Deploy fallido             | Un despliegue no se publica.                                                             |
-| Contenedor caído           | Una app se detiene sola, pasa su límite de memoria o deja de responder a su healthcheck. |
-| Reinicios repetidos        | Tres o más reinicios en 10 minutos.                                                      |
-| Base de datos caída        | Una base de datos se detiene, no responde o ha perdido sus datos.                        |
-| Copia de seguridad fallida | Una copia no se pudo hacer.                                                              |
+| Alert             | When                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| Failed deploy     | A deploy is not published.                                                            |
+| Container down    | An app stops on its own, exceeds its memory limit or stops answering its healthcheck. |
+| Repeated restarts | Three or more restarts in 10 minutes.                                                 |
+| Database down     | A database stops, does not respond or has lost its data.                              |
+| Failed backup     | A backup could not be made.                                                           |
 
-No se repite la misma alerta de un proyecto en 15 minutos. **Silenciar alertas**, en el proyecto, las apaga para él.
+The same alert for a project is not repeated within 15 minutes. **Mute alerts**, in the project, turns them off for it.
 
-**De esto no avisa nadie:** el disco casi lleno, el certificado o un token a punto de caducar, y que se caiga el propio
-Launchpad o el servidor. Para lo último, usa un servicio externo que consulte cada pocos minutos la dirección de tu app y
-`https://launchpad.example.com/api/health`, que responde `{"status":"ok"}`.
+**Nobody warns you about this:** a nearly full disk, a certificate or token about to expire, and Launchpad itself or the
+server going down. For the last one, use an external service that checks every few minutes your app's address and
+`https://launchpad.example.com/api/health`, which answers `{"status":"ok"}`.
 
-## El servidor
+## The server
 
-**Servidor** enseña la CPU, la memoria y el disco de la máquina, y **todos** sus contenedores, también los que no son de
-Launchpad. Solo se miran: desde aquí no se arranca ni se para nada.
+**Server** shows the machine's CPU, memory and disk, and **all** its containers, including those that are not
+Launchpad's. They are only watched: nothing is started or stopped from here.
 
-- _Avisos de seguridad_ señala los que tienen un puerto abierto a cualquiera, el socket de Docker, privilegios o la red del
-  servidor. Los de Launchpad también salen: Caddy publica el puerto 443 y el worker usa el socket de Docker.
-- Los logs de un contenedor ajeno están apagados. **Activar logs…** los enseña **tal cual**: Launchpad no conoce sus
-  secretos y no puede ocultarlos. Queda registrado, y **Desactivar logs** los vuelve a apagar.
+- Security warnings flag those with a port open to anyone, the Docker socket, privileges or the server's network.
+  Launchpad's show up too: Caddy publishes port 443 and the worker uses the Docker socket.
+- Logs of a foreign container are off. **Enable logs…** shows them **as they are**: Launchpad does not know its secrets
+  and cannot hide them. It is recorded, and **Disable logs** turns them off again.
 
-## Rutas externas
+## External routes
 
-Para dar un subdominio con HTTPS a un contenedor de este servidor que no despliega Launchpad.
+To give an HTTPS subdomain to a container on this server that Launchpad does not deploy.
 
-1. En **Rutas externas**, pulsa **Nueva ruta**:
+1. In **External routes**, press **New route**:
 
-   | Campo                 | Ejemplo      | Qué es                                                              |
-   | --------------------- | ------------ | ------------------------------------------------------------------- |
-   | Subdominio            | `blog`       | Quedará en `https://blog.example.com`.                              |
-   | Red dedicada          | `blog`       | Launchpad crea la red `launchpad-ext-blog`.                         |
-   | Contenedor de destino | `blog-web-1` | Su nombre, o un alias en esa red. No vale una IP.                   |
-   | Puerto                | `8080`       | El puerto HTTP **dentro** del contenedor. No hace falta publicarlo. |
+   | Field             | Example      | What it is                                                     |
+   | ----------------- | ------------ | -------------------------------------------------------------- |
+   | Subdomain         | `blog`       | It will be at `https://blog.example.com`.                      |
+   | Dedicated network | `blog`       | Launchpad creates the network `launchpad-ext-blog`.            |
+   | Target container  | `blog-web-1` | Its name, or an alias on that network. An IP is not allowed.   |
+   | Port              | `8080`       | The HTTP port **inside** the container. No need to publish it. |
 
-   Al principio dirá «no aplicada»: falta conectar el destino.
+   At first it will say it is not applied: the target still has to be connected.
 
-2. En el `docker-compose.yml` de ese servicio, añade la red sin quitar la que ya tiene:
+2. In that service's `docker-compose.yml`, add the network without removing the one it has:
 
    ```yaml
    services:
@@ -344,17 +347,17 @@ Para dar un subdominio con HTTPS a un contenedor de este servidor que no desplie
        external: true
    ```
 
-3. Aplica con `docker compose up -d` en ese servicio. En medio minuto, la ruta pasa a «activa».
+3. Apply with `docker compose up -d` in that service. Within half a minute, the route becomes active.
 
-- **La IP del visitante** llega en `X-Forwarded-For`. Configura tu servicio para fiarse solo de la _IP de Caddy_ que enseña
-  la ruta: es fija.
-- Pon el subdominio en [`RESERVED_SUBDOMAINS`](configuration.md#api-y-worker) para que ningún proyecto lo ocupe.
-- Al borrar una ruta, Caddy se desconecta de la red, pero la red se queda: borrarla impediría arrancar a tu servicio. Cuando
-  la quites también de su compose: `docker network rm launchpad-ext-blog`.
+- **The visitor's IP** arrives in `X-Forwarded-For`. Configure your service to trust only the _Caddy IP_ shown by the
+  route: it is fixed.
+- Put the subdomain in [`RESERVED_SUBDOMAINS`](configuration.md#api-and-worker) so that no project takes it.
+- When you delete a route, Caddy disconnects from the network, but the network stays: deleting it would stop your service
+  from starting. Once you also remove it from its compose file: `docker network rm launchpad-ext-blog`.
 
-## Tu contraseña
+## Your password
 
-La sesión dura 7 días. Para cambiar la contraseña, o si la has olvidado, en el servidor:
+The session lasts 7 days. To change the password, or if you have forgotten it, on the server:
 
 ```bash
 cd /opt/launchpad
@@ -362,14 +365,14 @@ alias lp='docker compose -f docker-compose.prod.yml'
 lp run --rm api node dist/scripts/create-admin.mjs --reset
 ```
 
-Pide dos veces la contraseña nueva. Deberías ver `Contraseña de "…" actualizada y sesiones cerradas.`: hay que volver a
-entrar en todos los dispositivos. No hay doble factor, así que usa una contraseña larga y única.
+It asks for the new password twice. You should see a message saying the password was updated and sessions closed: you have
+to sign in again on every device. There is no two-factor authentication, so use a long, unique password.
 
-## Parar, editar y borrar
+## Stop, edit and delete
 
-- **Parar** detiene la app: su dirección responde 503 con «Aplicación detenida». Los pushes no la despliegan. **Arrancar**
-  la devuelve sin construir nada.
-- **Editar** cambia cualquier dato. El subdominio cambia **al guardar**, y el antiguo deja de funcionar. La rama, el puerto
-  y el healthcheck se aplican en el siguiente despliegue.
-- **Borrar** elimina el proyecto con sus variables, su webhook, su historial y su base de datos. Deja marcada la copia
-  final si quieres conservar los datos 30 días: aparecerá al final de la lista de proyectos. Borra también el webhook en GitHub.
+- **Stop** halts the app: its address answers 503 with "Application stopped". Pushes do not deploy it. **Start** brings it
+  back without building anything.
+- **Edit** changes any field. The subdomain changes **on save**, and the old one stops working. Branch, port and
+  healthcheck apply on the next deploy.
+- **Delete** removes the project with its variables, webhook, history and database. Leave the final backup ticked if you
+  want to keep the data for 30 days: it will appear at the end of the project list. Delete the webhook on GitHub too.
