@@ -210,7 +210,7 @@ step('desplegar una app de Node con variable secreta y base de datos', async () 
   check(env.includes('SECRETO=valor-secreto-de-prueba'), 'la app no recibe su variable');
   check(/^DATABASE_URL=postgres/m.test(env), 'la app no recibe la URL de su base de datos');
   const log = await request('GET', `/api/deployments/${firstVersion.id}/logs`);
-  check(log.bytes.includes('Clonando'), 'el log del despliegue llega vacío');
+  check(log.bytes.includes('Cloning'), 'el log del despliegue llega vacío');
   check(!log.bytes.includes('valor-secreto-de-prueba'), 'el secreto sale en el log');
 });
 
