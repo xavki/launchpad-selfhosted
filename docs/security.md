@@ -1,380 +1,372 @@
-# Seguridad
+# Security
 
-Qué protege Launchpad, cómo lo hace, dónde está en el código y qué **no** protege. Si buscas cómo avisar de una
-vulnerabilidad, está en [SECURITY.md](../SECURITY.md).
+What Launchpad protects, how it does it, where it is in the code and what it does **not** protect. If you are looking for
+how to report a vulnerability, it is in [SECURITY.md](../SECURITY.md).
 
-Launchpad no ha pasado ninguna revisión de seguridad externa. Lo que sigue sale del código y de sus tests.
+Launchpad has not had any external security review. What follows comes from the code and its tests.
 
-- [Modelo de amenaza](#modelo-de-amenaza)
-- [Qué puede hacer cada proceso](#qué-puede-hacer-cada-proceso)
-- [Contenedores de las apps](#contenedores-de-las-apps)
+- [Threat model](#threat-model)
+- [What each process can do](#what-each-process-can-do)
+- [App containers](#app-containers)
 - [Builds](#builds)
-- [Redes y cortafuegos](#redes-y-cortafuegos)
-- [Panel, sesión y API](#panel-sesión-y-api)
-- [Webhooks de GitHub](#webhooks-de-github)
-- [Secretos](#secretos)
-- [Caddy y el certificado](#caddy-y-el-certificado)
-- [Bases de datos gestionadas](#bases-de-datos-gestionadas)
-- [Página «Servidor», rutas externas y alertas](#página-servidor-rutas-externas-y-alertas)
-- [Vulnerabilidad conocida y aceptada](#vulnerabilidad-conocida-y-aceptada)
-- [Qué no protege](#qué-no-protege)
-- [Cómo comprobarlo](#cómo-comprobarlo)
+- [Networks and firewall](#networks-and-firewall)
+- [Dashboard, session and API](#dashboard-session-and-api)
+- [GitHub webhooks](#github-webhooks)
+- [Secrets](#secrets)
+- [Caddy and the certificate](#caddy-and-the-certificate)
+- [Managed databases](#managed-databases)
+- [Server page, external routes and alerts](#server-page-external-routes-and-alerts)
+- [Known and accepted vulnerability](#known-and-accepted-vulnerability)
+- [What it does not protect](#what-it-does-not-protect)
+- [How to check it](#how-to-check-it)
 
-## Modelo de amenaza
+## Threat model
 
-Hay un solo administrador, y solo se despliegan repositorios que él configura. Launchpad **no sirve para ejecutar
-código de terceros**.
+There is a single administrator, and only repositories they configure are deployed. Launchpad **is not for running
+third-party code**.
 
-Se confía en el administrador, en su navegador, en el contenido de sus repositorios, en el servidor, en GitHub, en
-Cloudflare y en las imágenes base que se descargan.
+The administrator, their browser, the content of their repositories, the server, GitHub, Cloudflare and the downloaded
+base images are trusted.
 
-Se protege frente a:
+It protects against:
 
-| Atacante                                                             | Lo que no debe conseguir                                                                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Alguien en Internet que llega al puerto 443                          | Entrar en el panel, lanzar un deploy o averiguar qué proyectos existen                                       |
-| Una app propia comprometida (una dependencia, un fallo)              | Controlar Docker o el servidor, cambiar las rutas, leer otras apps o los datos de Launchpad, robar la sesión |
-| Alguien con una copia de la base de datos de Launchpad, sin la clave | Leer variables, tokens, secretos de webhook o contraseñas de las bases de datos                              |
+| Attacker                                                     | What they must not achieve                                                                                      |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Someone on the Internet reaching port 443                    | Getting into the dashboard, triggering a deploy or finding out which projects exist                             |
+| A compromised app of your own (a dependency, a bug)          | Controlling Docker or the server, changing routes, reading other apps or Launchpad's data, stealing the session |
+| Someone with a copy of Launchpad's database, without the key | Reading variables, tokens, webhook secrets or database passwords                                                |
 
-## Qué puede hacer cada proceso
+## What each process can do
 
-La API es lo que recibe peticiones de Internet, y no tiene el socket de Docker. Solo lo tiene el worker, que no
-publica ningún puerto.
+The API is what receives requests from the Internet, and it does not have the Docker socket. Only the worker has it, and
+the worker publishes no port.
 
-| Servicio            | Secretos que recibe                                        | Privilegios                                                                                   |
-| ------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `caddy`             | Token de Cloudflare                                        | El único que publica un puerto (443). Sin root, sin capacidades, `no-new-privileges`          |
-| `api`               | `MASTER_KEY`, contraseña de PostgreSQL                     | Sin root, sin capacidades, `no-new-privileges`, 768 MB de RAM                                 |
-| `worker`            | `MASTER_KEY`, contraseña de PostgreSQL, webhook de Discord | **Socket de Docker, que equivale a ser root en el servidor.** Es root dentro de su contenedor |
-| `web`               | Ninguno                                                    | Los ficheros del panel. Sin root, sin capacidades, `no-new-privileges`, 256 MB de RAM         |
-| `postgres`, `redis` | `postgres`, su contraseña; `redis` no tiene                | Solo en `lp-data`, una red interna sin salida ni puertos publicados                           |
+| Service             | Secrets it receives                                | Privileges                                                                           |
+| ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `caddy`             | Cloudflare token                                   | The only one publishing a port (443). No root, no capabilities, `no-new-privileges`  |
+| `api`               | `MASTER_KEY`, PostgreSQL password                  | No root, no capabilities, `no-new-privileges`, 768 MB of RAM                         |
+| `worker`            | `MASTER_KEY`, PostgreSQL password, Discord webhook | **Docker socket, equivalent to root on the server.** It is root inside its container |
+| `web`               | None                                               | The dashboard files. No root, no capabilities, `no-new-privileges`, 256 MB of RAM    |
+| `postgres`, `redis` | `postgres`, its password; `redis` has none         | Only on `lp-data`, an internal network with no egress or published ports             |
 
-Está en `docker-compose.prod.yml`. `apps/worker/test/runtime-unit.test.ts` comprueba sobre el compose real que solo
-Caddy publica un puerto, que cada secreto llega solo a quien lo usa y que solo el worker monta el socket. Ninguna
-imagen de Launchpad lleva `npm`.
+It is in `docker-compose.prod.yml`. `apps/worker/test/runtime-unit.test.ts` checks against the real compose file that
+only Caddy publishes a port, that each secret reaches only whoever uses it and that only the worker mounts the socket. No
+Launchpad image ships `npm`.
 
-Ese reparto reduce el daño, pero tiene límites:
+That split reduces the damage, but it has limits:
 
-- Quien controle el **worker** controla el servidor entero, y puede leer los secretos de cualquier contenedor.
-- Quien controle la **API** no tiene Docker, pero sí la `MASTER_KEY`, la base de datos y la cola: puede descifrar
-  los secretos de los proyectos y desplegar lo que quiera.
-- La API y el panel comparten la red `lp-control` con la Admin API de Caddy, que no tiene contraseña. Quien
-  controle uno de esos dos contenedores puede cambiar rutas, y hay que dar por hecho que también puede llegar al
-  token de Cloudflare.
+- Whoever controls the **worker** controls the whole server, and can read any container's secrets.
+- Whoever controls the **API** does not have Docker, but does have the `MASTER_KEY`, the database and the queue: they can
+  decrypt the projects' secrets and deploy whatever they want.
+- The API and the dashboard share the `lp-control` network with Caddy's Admin API, which has no password. Whoever controls
+  one of those two containers can change routes, and you must assume they can also reach the Cloudflare token.
 
-`git` y `docker` se lanzan sin shell y con un entorno de lista blanca (`safeEnv` en
-`apps/worker/src/run-command.ts`), que no incluye la `MASTER_KEY` ni la URL de la base de datos. Lo comprueba
-`child-env.test.ts` con un proceso real.
+`git` and `docker` are launched without a shell and with an allow-listed environment (`safeEnv` in
+`apps/worker/src/run-command.ts`), which includes neither the `MASTER_KEY` nor the database URL. `child-env.test.ts`
+checks it with a real process.
 
-## Contenedores de las apps
+## App containers
 
-La especificación está en `apps/worker/src/container-spec.ts`. Antes de crear un contenedor, `assertSafeSpec()`
-revisa el resultado final, y el deploy falla si encuentra algo prohibido.
+The specification is in `apps/worker/src/container-spec.ts`. Before creating a container, `assertSafeSpec()` reviews the
+final result, and the deploy fails if it finds anything forbidden.
 
-| Medida                 | Qué hace                                                                                                        | Excepción o límite                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Sin root               | Rechaza la imagen si su `USER` es root y, tras arrancar, comprueba el uid real de los procesos con `docker top` | El contenedor del comando de release solo pasa la primera comprobación                   |
-| Sin privilegios        | `CapDrop: ALL` y `no-new-privileges`                                                                            | Seccomp y AppArmor son los que trae Docker, sin perfil propio                            |
-| Sin montajes           | Ni rutas del servidor, ni el socket de Docker, ni dispositivos                                                  | Un `VOLUME` de la imagen crea un volumen anónimo, que se borra con el contenedor         |
-| Espacios propios       | No comparte red, procesos ni IPC con el servidor ni con otro contenedor                                         | El núcleo de Linux es el mismo para todos                                                |
-| Sin puertos publicados | La única entrada es Caddy                                                                                       |                                                                                          |
-| Límites                | 0,5 CPU, 512 MB sin swap, 256 procesos y logs de 10 MB × 3. Cada proyecto puede subir hasta 2 CPU y 2048 MB     | El disco no tiene tope: la app puede escribir en el sistema de ficheros de su contenedor |
+| Measure            | What it does                                                                                                      | Exception or limit                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| No root            | Rejects the image if its `USER` is root and, after starting, checks the processes' real uid with `docker top`     | The release command container only goes through the first check                 |
+| No privileges      | `CapDrop: ALL` and `no-new-privileges`                                                                            | Seccomp and AppArmor are Docker's defaults, with no custom profile              |
+| No mounts          | No server paths, no Docker socket, no devices                                                                     | A `VOLUME` in the image creates an anonymous volume, deleted with the container |
+| Own namespaces     | Shares no network, processes or IPC with the server or another container                                          | The Linux kernel is the same for all                                            |
+| No published ports | The only way in is Caddy                                                                                          |                                                                                 |
+| Limits             | 0.5 CPU, 512 MB without swap, 256 processes and logs of 10 MB × 3. Each project can raise up to 2 CPU and 2048 MB | Disk has no cap: the app can write to its container's filesystem                |
 
-Los topes por proyecto los aplica el worker, sin fiarse de lo que diga la base de datos.
+Per-project caps are applied by the worker, without trusting what the database says.
 
-**Tests.** `runtime-unit.test.ts` rompe cada regla y comprueba que se rechaza. `isolation.test.ts` ejecuta comandos
-dentro de un contenedor real: el usuario no es 0, las capacidades efectivas son cero y no hay `docker.sock`.
-`runtime.test.ts` despliega una imagen con otro nombre de usuario pero uid 0 y comprueba que se rechaza.
+**Tests.** `runtime-unit.test.ts` breaks each rule and checks it is rejected. `isolation.test.ts` runs commands inside a
+real container: the user is not 0, effective capabilities are zero and there is no `docker.sock`. `runtime.test.ts`
+deploys an image with another user name but uid 0 and checks it is rejected.
 
-Antes de parar o borrar un contenedor, una red o un volumen, el worker comprueba su nombre exacto y sus etiquetas.
-Si algo no cuadra, no lo toca: en el servidor puede haber contenedores que no son de Launchpad.
+Before stopping or deleting a container, network or volume, the worker checks its exact name and labels. If something
+does not match, it does not touch it: there may be containers on the server that are not Launchpad's.
 
 ## Builds
 
-**Un build no está aislado como una app.** Ejecuta el código del repositorio y sus dependencias en la red por
-defecto de Docker (`docker0`):
+**A build is not isolated like an app.** It runs the repository's code and its dependencies on Docker's default network
+(`docker0`):
 
-- Puede llegar a los servicios del servidor que escuchen en todas las interfaces, y a los puertos que publiquen
-  otros contenedores.
-- No tiene límite de CPU ni de memoria. Solo lo corta el tiempo: 15 minutos por defecto (`BUILD_TIMEOUT_MINUTES`).
-- Con las reglas del cortafuegos no llega a los metadatos de la nube (`169.254.169.254`, puerto 80), salvo lo que
-  descargue el propio Docker con un `ADD http://…`, que no sale por esa red.
+- It can reach server services listening on all interfaces, and ports published by other containers.
+- It has no CPU or memory limit. Only time cuts it off: 15 minutes by default (`BUILD_TIMEOUT_MINUTES`).
+- With the firewall rules it cannot reach cloud metadata (`169.254.169.254`, port 80), except what Docker itself
+  downloads with an `ADD http://…`, which does not go out through that network.
 
-No llega a la Admin API de Caddy, a las otras apps ni a las bases de datos, porque están en otras redes. Tampoco
-recibe los secretos: solo las variables marcadas como «de build», que son públicas.
+It cannot reach Caddy's Admin API, other apps or databases, because they are on other networks. Nor does it receive
+secrets: only variables marked as "build", which are public.
 
-Por eso un repositorio que no sea tuyo no debe construirse aquí.
+That is why a repository that is not yours must not be built here.
 
-## Redes y cortafuegos
+## Networks and firewall
 
-Cada proyecto tiene su propia red, y cada base de datos gestionada, otra. El mapa completo está en
-[architecture.md](architecture.md#redes).
+Each project has its own network, and each managed database another. The full map is in
+[architecture.md](architecture.md#networks).
 
-| Desde una app hacia…                                    | ¿Llega?                                           |
-| ------------------------------------------------------- | ------------------------------------------------- |
-| Su propia base de datos gestionada                      | Sí                                                |
-| Otra app o la base de datos de otro proyecto            | No                                                |
-| PostgreSQL y Redis de Launchpad                         | No                                                |
-| Admin API de Caddy                                      | No                                                |
-| Servicios del propio servidor (SSH, una base de datos…) | No **si están puestas las reglas**; sin ellas, sí |
-| Metadatos de la nube                                    | No **si están puestas las reglas**; sin ellas, sí |
-| Puertos que publican otros contenedores del servidor    | **Sí**, salvo que actives la regla opcional       |
-| Internet y la red local del servidor                    | **Sí**                                            |
+| From an app to…                                   | Does it reach?                                      |
+| ------------------------------------------------- | --------------------------------------------------- |
+| Its own managed database                          | Yes                                                 |
+| Another app or another project's database         | No                                                  |
+| Launchpad's PostgreSQL and Redis                  | No                                                  |
+| Caddy's Admin API                                 | No                                                  |
+| Services of the server itself (SSH, a database…)  | No **if the rules are in place**; without them, yes |
+| Cloud metadata                                    | No **if the rules are in place**; without them, yes |
+| Ports published by other containers on the server | **Yes**, unless you enable the optional rule        |
+| The Internet and the server's local network       | **Yes**                                             |
 
-Lo primero lo impone Docker. Lo que depende del servidor lo ponen las reglas de `infra/host/launchpad-iptables.sh`,
-que se instalan a mano (están en la [guía de instalación](install.md)):
+The first part is enforced by Docker. What depends on the server is set by the rules in
+`infra/host/launchpad-iptables.sh`, which are installed by hand (they are in the [installation guide](install.md)):
 
-| Regla                                                              | Qué corta                                                                                    |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `INPUT -i lp-+ DROP`                                               | De las apps a los servicios del servidor                                                     |
-| `INPUT -i ld-+ DROP`                                               | Lo mismo por la red de su base de datos                                                      |
-| `DOCKER-USER -i lp-+ -d 169.254.0.0/16 DROP`                       | De las apps a los metadatos de la nube, que pueden dar credenciales del servidor             |
-| `DOCKER-USER -i lp-+ -d 10.201.0.0/24 DROP`                        | De las apps a la red de control. Refuerza lo que ya hace Docker                              |
-| `DOCKER-USER -i docker0 -d 169.254.169.254 -p tcp --dport 80 DROP` | De los builds a los metadatos de la nube                                                     |
-| `DOCKER-USER -i lp-+ … --ctstate DNAT DROP` (opcional)             | De las apps a los puertos publicados por otros contenedores. Se activa con `LP_BLOCK_DNAT=1` |
+| Rule                                                               | What it cuts                                                                     |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `INPUT -i lp-+ DROP`                                               | From apps to the server's services                                               |
+| `INPUT -i ld-+ DROP`                                               | The same through their database network                                          |
+| `DOCKER-USER -i lp-+ -d 169.254.0.0/16 DROP`                       | From apps to cloud metadata, which can hand out server credentials               |
+| `DOCKER-USER -i lp-+ -d 10.201.0.0/24 DROP`                        | From apps to the control network. Reinforces what Docker already does            |
+| `DOCKER-USER -i docker0 -d 169.254.169.254 -p tcp --dport 80 DROP` | From builds to cloud metadata                                                    |
+| `DOCKER-USER -i lp-+ … --ctstate DNAT DROP` (optional)             | From apps to ports published by other containers. Enabled with `LP_BLOCK_DNAT=1` |
 
-La última es opcional porque también corta las llamadas de una app a otros servicios del servidor por su dominio
-público. Actívala si en el servidor hay contenedores ajenos con puertos publicados, por ejemplo una base de datos.
+The last one is optional because it also cuts calls from one app to other services on the server through their public
+domain. Enable it if there are other people's containers with published ports on the server, for example a database.
 
-**Límites de las reglas:**
+**Limits of the rules:**
 
-- Nada avisa si faltan. Compruébalas con el script de abajo tras instalar, y después de cambiar la red o Docker.
-- Se aplican después de que arranque Docker, así que al reiniciar el servidor hay unos segundos sin ellas.
-- Solo son `iptables` y solo IPv4. Las redes que crea Launchpad no activan IPv6. No se han probado con `firewalld`
-  ni con reglas propias de `nftables`.
-- Si la IP pública está en una interfaz del propio servidor, la regla de la red de control debería cortar también
-  las llamadas de una app a otra app, o al panel, por su dominio público. Es una deducción: no se ha probado en un
-  servidor así.
+- Nothing warns you if they are missing. Check them with the script below after installing, and after changing the network
+  or Docker.
+- They are applied after Docker starts, so when the server restarts there are a few seconds without them.
+- They are only `iptables` and only IPv4. The networks Launchpad creates do not enable IPv6. They have not been tested
+  with `firewalld` or with your own `nftables` rules.
+- If the public IP is on an interface of the server itself, the control network rule should also cut calls from an app to
+  another app, or to the dashboard, through its public domain. It is a deduction: it has not been tested on such a server.
 
-**Script de comprobación.** `sudo sh infra/host/isolation-check.sh` crea dos contenedores y dos redes de prueba,
-mira las reglas y prueba desde dentro. Al terminar borra lo que ha creado, y no cambia ninguna regla. Comprueba que
-una app no llega al servidor (ni por su red ni por la de su base de datos), a los metadatos ni a la Admin API, que
-sí tiene DNS, y que un contenedor en la red de los builds no llega a los metadatos. Si falta la regla opcional, lo
-dice como `INFO`, no como fallo.
+**Check script.** `sudo sh infra/host/isolation-check.sh` creates two containers and two test networks, looks at the
+rules and probes from inside. When done it deletes what it created, and changes no rule. It checks that an app cannot
+reach the server (neither through its network nor its database's), the metadata or the Admin API, that it does have DNS,
+and that a container on the build network cannot reach the metadata. If the optional rule is missing, it reports it as
+`INFO`, not as a failure.
 
-**Docker Desktop no aplica el aislamiento entre redes** (comprobado en Windows). Sirve para desarrollar, no para
-comprobar el aislamiento: los tests que dependen de él se omiten ahí y se ejecutan en Linux, también en el CI.
+**Docker Desktop does not apply isolation between networks** (checked on Windows). It is fine for developing, not for
+checking isolation: the tests that depend on it are skipped there and run on Linux, also in CI.
 
-## Panel, sesión y API
+## Dashboard, session and API
 
-**Contraseña y sesión** (`apps/api/src/auth/`, `auth.test.ts`):
+**Password and session** (`apps/api/src/auth/`, `auth.test.ts`):
 
-- La contraseña se guarda con argon2id (19 MiB, 2 iteraciones) y tiene 12 caracteres como mínimo. Un usuario que no
-  existe cuesta lo mismo que una contraseña errónea y da el mismo mensaje.
-- La sesión es un valor aleatorio de 32 bytes. En la base de datos solo está su hash.
-- La cookie es `__Host-lp_session`, con `HttpOnly`, `Secure` y `SameSite=Strict`. Dura 7 días y no se renueva sola.
-- Al cerrar la sesión, los logs que hubiera abiertos en directo se cortan en unos 15 segundos, siempre que
-  PostgreSQL responda; si no, se vuelve a comprobar en la vuelta siguiente.
-- No hay segundo factor. Si quieres más, limita el acceso al panel con una VPN.
+- The password is stored with argon2id (19 MiB, 2 iterations) and is at least 12 characters. A user that does not exist
+  costs the same as a wrong password and gives the same message.
+- The session is a random 32-byte value. Only its hash is in the database.
+- The cookie is `__Host-lp_session`, with `HttpOnly`, `Secure` and `SameSite=Strict`. It lasts 7 days and does not renew
+  itself.
+- On sign-out, live logs that were open are cut within about 15 seconds, as long as PostgreSQL responds; otherwise it is
+  checked again on the next round.
+- There is no second factor. If you want more, restrict access to the dashboard with a VPN.
 
-**Las apps son vecinas del panel.** `app.example.com` y `launchpad.example.com` son el mismo sitio para el
-navegador, así que `SameSite` no basta:
+**Apps are the dashboard's neighbours.** `app.example.com` and `launchpad.example.com` are the same site to the browser,
+so `SameSite` is not enough:
 
-- **CSRF:** toda petición que modifica datos con cookie de sesión debe venir del origen exacto del panel (`Origin`
-  o `Sec-Fetch-Site`). Una petición con otro `Origin` se rechaza siempre.
-- **Cookies plantadas:** con el prefijo `__Host-`, el navegador no acepta esa cookie desde otro subdominio.
-- **Nombres reservados:** ningún proyecto puede usar `launchpad` ni los demás subdominios reservados. Se añaden más
-  con `RESERVED_SUBDOMAINS`.
+- **CSRF:** every data-changing request with a session cookie must come from the dashboard's exact origin (`Origin` or
+  `Sec-Fetch-Site`). A request with another `Origin` is always rejected.
+- **Planted cookies:** with the `__Host-` prefix, the browser does not accept that cookie from another subdomain.
+- **Reserved names:** no project can use `launchpad` or the other reserved subdomains. Add more with
+  `RESERVED_SUBDOMAINS`.
 
-**Cabeceras.** El panel se sirve con una política de contenido estricta (`apps/web/Caddyfile`): solo carga recursos
-propios, no ejecuta scripts en línea y ninguna otra página puede incrustarlo. La excepción son los estilos en
-línea, que están permitidos porque los diálogos los necesitan. Las respuestas de la API llevan las cabeceras por
-defecto de helmet. **A tus apps no se les añade ninguna:** la política de contenido o HSTS los pone cada app.
+**Headers.** The dashboard is served with a strict content policy (`apps/web/Caddyfile`): it only loads its own
+resources, runs no inline scripts and no other page can embed it. The exception is inline styles, which are allowed
+because the dialogs need them. API responses carry helmet's default headers. **Nothing is added to your apps:** each app
+sets its own content policy or HSTS.
 
-**IP del cliente.** La API solo cree `X-Forwarded-For` si la conexión viene de Caddy (`TRUST_PROXY`, obligatorio en
-producción; no admite `true`, `*` ni `/0`). Caddy escribe ahí la IP de quien conecta y borra las demás cabeceras de
-ese tipo, así que un cliente no puede falsear la suya. Si pones otro proxy delante, todas las peticiones tendrán su
-IP.
+**Client IP.** The API only believes `X-Forwarded-For` if the connection comes from Caddy (`TRUST_PROXY`, required in
+production; it does not accept `true`, `*` or `/0`). Caddy writes there the IP of whoever connects and deletes other
+headers of that kind, so a client cannot fake theirs. If you put another proxy in front, every request will have its IP.
 
-**Límites:**
+**Limits:**
 
-| Qué                             | Límite                                                                     |
-| ------------------------------- | -------------------------------------------------------------------------- |
-| Intentos de login               | 5 por minuto e IP                                                          |
-| Webhooks con firma válida       | 60 por minuto y proyecto                                                   |
-| Webhooks con firma inválida     | 30 por minuto e IP                                                         |
-| Webhooks a la vez               | 20, de 5 MB como mucho y con 10 segundos para llegar enteros               |
-| Cuerpo de las demás peticiones  | 64 KB (256 KB al importar un `.env`)                                       |
-| Copia que se sube para importar | 1024 MB (`IMPORT_MAX_MB`), escrita a disco según llega                     |
-| Logs abiertos en directo        | 20 de deploys, 20 de apps, 20 de bases de datos y 10 de otros contenedores |
+| What                               | Limit                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| Sign-in attempts                   | 5 per minute and IP                                                   |
+| Webhooks with a valid signature    | 60 per minute and project                                             |
+| Webhooks with an invalid signature | 30 per minute and IP                                                  |
+| Webhooks at once                   | 20, of 5 MB at most and with 10 seconds to arrive in full             |
+| Body of other requests             | 64 KB (256 KB when importing a `.env`)                                |
+| Backup uploaded to import          | 1024 MB (`IMPORT_MAX_MB`), written to disk as it arrives              |
+| Live logs open                     | 20 of deploys, 20 of apps, 20 of databases and 10 of other containers |
 
-Los contadores por minuto están en memoria: se ponen a cero al reiniciar la API. El resto de la API no tiene límite
-de peticiones.
+Per-minute counters are in memory: they reset when the API restarts. The rest of the API has no request limit.
 
-**Validación.** Todos los endpoints validan con Zod (`packages/shared`), y las reglas más delicadas se repiten como
-`CHECK` en PostgreSQL. Los ficheros de las copias se nombran con un uuid, nunca con texto del usuario.
+**Validation.** All endpoints validate with Zod (`packages/shared`), and the most delicate rules are repeated as `CHECK`
+in PostgreSQL. Backup files are named with a uuid, never with user text.
 
-**Errores.** Un fallo inesperado de la API responde «Error interno del servidor», sin detalles. Cuando falla
-PostgreSQL, lo que el worker guarda y enseña en el panel dice la causa, sin la consulta ni sus parámetros. En los
-logs de los contenedores de la API y del worker, en cambio, un error inesperado puede llevar la consulta completa
-con sus parámetros; los secretos van ahí cifrados o como hash.
+**Errors.** An unexpected API failure answers an internal server error, without details. When PostgreSQL fails, what the
+worker stores and shows in the dashboard gives the cause, without the query or its parameters. In the API and worker
+container logs, however, an unexpected error may carry the full query with its parameters; secrets go there encrypted or
+hashed.
 
-## Webhooks de GitHub
+## GitHub webhooks
 
-`apps/api/src/routes/webhooks.ts`. Tests: `webhooks.test.ts`, `webhook-unit.test.ts` y `webhook-bodies.test.ts`.
+`apps/api/src/routes/webhooks.ts`. Tests: `webhooks.test.ts`, `webhook-unit.test.ts` and `webhook-bodies.test.ts`.
 
-| Riesgo                            | Medida                                                                                                                                                                       |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Entrega falsificada               | HMAC-SHA256 sobre los bytes recibidos, con un secreto por proyecto y comparación en tiempo constante                                                                         |
-| Averiguar qué proyectos existen   | Firma inválida, proyecto inexistente y proyecto sin webhook dan la misma respuesta y hacen el mismo trabajo                                                                  |
-| Repetir una entrega capturada     | Cada entrega se procesa una vez, por su identificador. Ese identificador no va firmado, así que una copia con otro solo consigue volver a desplegar lo que ya hay en la rama |
-| Desplegar código antiguo          | Se construye siempre el último commit de la rama, nunca el que dice el mensaje                                                                                               |
-| Mensaje de otro repositorio       | El repositorio y la rama deben coincidir con los del proyecto                                                                                                                |
-| Agotar el límite de otro          | Las firmas inválidas cuentan por IP, y nunca bloquean una entrega válida                                                                                                     |
-| Llenar la memoria antes de firmar | 20 entregas a la vez y 10 segundos para recibir cada una. Con el cupo lleno se corta la más antigua que siga a medias                                                        |
+| Risk                             | Measure                                                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Forged delivery                  | HMAC-SHA256 over the received bytes, with one secret per project and constant-time comparison                                                        |
+| Finding out which projects exist | Invalid signature, missing project and project without webhook give the same answer and do the same work                                             |
+| Replaying a captured delivery    | Each delivery is processed once, by its id. That id is not signed, so a copy with another one only manages to redeploy what is already on the branch |
+| Deploying old code               | The branch's latest commit is always built, never the one the message says                                                                           |
+| Message from another repository  | Repository and branch must match the project's                                                                                                       |
+| Using up someone else's limit    | Invalid signatures count per IP, and never block a valid delivery                                                                                    |
+| Filling memory before signing    | 20 deliveries at once and 10 seconds to receive each. With the quota full, the oldest incomplete one is cut                                          |
 
-La firma no se puede comprobar hasta tener el mensaje entero. Por eso el límite por IP se aplica **después** de
-recibirlo y de calcular la firma: reduce el ruido, pero no ahorra ancho de banda ni CPU frente a una avalancha.
-Launchpad no protege de un ataque de denegación de servicio.
+The signature cannot be checked until the whole message has arrived. So the per-IP limit is applied **after** receiving
+it and computing the signature: it reduces noise, but saves no bandwidth or CPU against a flood. Launchpad does not
+protect against a denial-of-service attack.
 
-## Secretos
+## Secrets
 
-**Cifrado.** Los secretos de los proyectos se guardan con AES-256-GCM (`packages/shared/src/crypto.ts`): variables,
-tokens de GitHub, secretos de webhook y contraseñas de las bases de datos gestionadas. El cifrado incluye a qué
-proyecto y a qué campo pertenece cada valor. Si alguien copia uno a otro proyecto dentro de la base de datos, o
-convierte un secreto en variable de build, el descifrado falla y no se despliega.
+**Encryption.** Project secrets are stored with AES-256-GCM (`packages/shared/src/crypto.ts`): variables, GitHub tokens,
+webhook secrets and managed database passwords. The encryption includes which project and field each value belongs to. If
+someone copies one to another project inside the database, or turns a secret into a build variable, decryption fails and
+nothing is deployed.
 
-**`MASTER_KEY`.** Son 32 bytes en base64. La tienen la API y el worker, porque el worker es quien pone las
-variables en los contenedores. Guárdala fuera del servidor: si se pierde, los secretos cifrados no se recuperan. La
-clave está en el `.env` del servidor, así que cifrar no protege de quien pueda leer ese fichero.
+**`MASTER_KEY`.** It is 32 bytes in base64. The API and the worker have it, because the worker is who puts variables into
+containers. Keep it off the server: if it is lost, encrypted secrets cannot be recovered. The key is in the server's
+`.env`, so encryption does not protect against whoever can read that file.
 
-**Variables de entorno:**
+**Environment variables:**
 
-- Las **de ejecución** solo llegan al contenedor de la app. La API no devuelve nunca su valor: para editar una hay
-  que escribirla de nuevo. Quien tenga acceso a Docker en el servidor sí puede verlas con `docker inspect`.
-- Las **de build** son públicas: quedan en la imagen y, en una web, en el código que descarga el navegador. El
-  panel avisa si una parece un secreto.
-- Si alguna no se puede descifrar, el deploy falla antes de clonar y la versión en marcha sigue.
+- **Runtime** ones only reach the app's container. The API never returns their value: to edit one you have to type it
+  again. Whoever has access to Docker on the server can see them with `docker inspect`.
+- **Build** ones are public: they stay in the image and, on a website, in the code the browser downloads. The dashboard
+  warns if one looks like a secret.
+- If any cannot be decrypted, the deploy fails before cloning and the running version stays.
 
-**Token de repositorio privado.** Se recomienda uno _fine-grained_ de un solo repositorio, con
-`Contents: Read-only`. Se pasa a git por variables de entorno y solo para `https://github.com/`: nunca en la URL,
-en los argumentos ni en un fichero. `git-auth.test.ts` lo comprueba con git real, y también que no se reenvía al
-seguir una redirección a otro servidor.
+**Private repository token.** A _fine-grained_ one for a single repository, with `Contents: Read-only`, is recommended. It
+is passed to git through environment variables and only for `https://github.com/`: never in the URL, the arguments or a
+file. `git-auth.test.ts` checks this with real git, and also that it is not forwarded when following a redirect to
+another server.
 
-**En los logs se ocultan los valores, con excepciones.** El worker sustituye los secretos por `[oculto:NOMBRE]` en
-los logs de los deploys, de las apps, de sus bases de datos y del comando de release, antes de guardarlos. Es una
-red de seguridad, no una garantía:
+**Values are hidden in logs, with exceptions.** The worker replaces secrets with `[oculto:NAME]` (_oculto_ means hidden)
+in the logs of deploys, apps, their databases and the release command, before storing them. It is a safety net, not a
+guarantee:
 
-- No se ocultan los valores de menos de 6 caracteres.
-- No se detecta un valor transformado (en base64, partido en varias líneas…).
-- Los logs de contenedores ajenos a Launchpad salen tal cual, y por eso hay que activarlos uno a uno.
-- `docker logs` en el servidor muestra lo que la app escribe, sin ocultar nada.
+- Values shorter than 6 characters are not hidden.
+- A transformed value (in base64, split over several lines…) is not detected.
+- Logs of containers foreign to Launchpad come out as they are, which is why they have to be enabled one by one.
+- `docker logs` on the server shows what the app writes, hiding nothing.
 
-Si las variables no se pueden descifrar, los logs de la app no se muestran.
+If variables cannot be decrypted, the app's logs are not shown.
 
-### Rotar la `MASTER_KEY`
+### Rotating the `MASTER_KEY`
 
-Los pasos están en [configuration.md](configuration.md#cambiar-la-master_key). Durante el cambio conviven dos
-claves: la nueva (`MASTER_KEY`) cifra y descifra, y la anterior (`MASTER_KEY_PREVIOUS`) solo descifra.
+The steps are in [configuration.md](configuration.md#changing-the-master_key). During the change two keys coexist: the new
+one (`MASTER_KEY`) encrypts and decrypts, and the previous one (`MASTER_KEY_PREVIOUS`) only decrypts.
 
-`rotate-keys` vuelve a cifrar todos los secretos en una sola transacción, y se puede repetir. Si uno no se descifra
-con ninguna de las dos claves, no cambia nada y dice cuál es, sin mostrar su valor. Un test (`env-vars.test.ts`)
-recorre el esquema y falla si aparece una columna cifrada que el script no rota.
+`rotate-keys` re-encrypts all secrets in a single transaction, and can be run again. If one cannot be decrypted with
+either key, nothing changes and it says which one, without showing its value. A test (`env-vars.test.ts`) walks the
+schema and fails if there is an encrypted column the script does not rotate.
 
-**Las copias que ya tengas siguen cifradas con la clave antigua.** Consérvala mientras las guardes.
+**The backups you already have are still encrypted with the old key.** Keep it as long as you keep them.
 
-**Si la clave se filtró junto con una copia de la base de datos, rotarla no basta:** esa copia se puede descifrar
-con la clave antigua. Hay que cambiar los propios secretos en su origen.
+**If the key leaked together with a copy of the database, rotating it is not enough:** that copy can be decrypted with the
+old key. You have to change the secrets themselves at their source.
 
-## Caddy y el certificado
+## Caddy and the certificate
 
-- La **Admin API** escucha solo en la IP de Caddy en la red de control (`10.201.0.2:2019`), y Caddy no arranca si
-  se configura en todas las interfaces. No tiene contraseña: la protege la red, con la excepción de la API y el
-  panel, que están en ella.
-- El código del worker solo escribe rutas con sus propios identificadores y nunca reemplaza la configuración
-  entera.
-- Un dominio desconocido da 404. No hay certificados bajo demanda: se usa uno solo, `*.example.com`.
-- El **token de Cloudflare** debe tener solo el permiso `Zone → DNS → Edit`, limitado a tu zona. Aun así, quien lo
-  tenga puede cambiar todo el DNS del dominio. Solo lo recibe Caddy, y no se escribe en ningún fichero de su
-  configuración.
-- **Si el token caduca o se revoca, el certificado no se puede renovar.** Al vencer, el panel y todas las apps
-  dejan de servir HTTPS válido, y Launchpad no avisa.
+- The **Admin API** listens only on Caddy's IP on the control network (`10.201.0.2:2019`), and Caddy does not start if it
+  is configured on all interfaces. It has no password: the network protects it, with the exception of the API and the
+  dashboard, which are on it.
+- The worker's code only writes routes with its own identifiers and never replaces the whole configuration.
+- An unknown domain gives 404. There are no on-demand certificates: a single one is used, `*.example.com`.
+- The **Cloudflare token** must have only the `Zone → DNS → Edit` permission, limited to your zone. Even so, whoever has
+  it can change all the domain's DNS. Only Caddy receives it, and it is not written to any of its configuration files.
+- **If the token expires or is revoked, the certificate cannot be renewed.** When it runs out, the dashboard and every
+  app stop serving valid HTTPS, and Launchpad does not warn you.
 
-## Bases de datos gestionadas
+## Managed databases
 
-`apps/worker/src/managed-db.ts`, `db-backup.ts` y `db-recovery.ts`.
+`apps/worker/src/managed-db.ts`, `db-backup.ts` and `db-recovery.ts`.
 
-- **Contenedor:** sin root, sin capacidades, con la raíz de solo lectura, sin puertos publicados y con límites. Las
-  imágenes son dos y van fijadas por su resumen (_digest_).
-- **Red:** interna y propia. Solo están la base de datos y la app de su proyecto; no hay salida a Internet. Los
-  tests de `isolation.test.ts` comprueban que otra app no llega.
-- **Usuario de la app:** no es superusuario, así que no puede ejecutar programas en el contenedor de PostgreSQL. La
-  contraseña del superusuario es aleatoria y no se guarda: el worker administra por el socket local.
-- **Contraseña de la app:** se genera al crear la base de datos, se guarda cifrada y el panel la enseña tapada.
-  Está en las variables del contenedor de la app, con lo dicho arriba sobre `docker inspect`.
-- **Importar una copia:** se carga con el usuario de la app y en una sola transacción. Solo se admite el formato de
-  `pg_dump -Fc`; el SQL en texto se rechaza.
-- **Copias de seguridad:** están **en el mismo disco y sin cifrar**. Contienen todos los datos de la app: trátalas
-  como tales al descargarlas. Cada descarga queda registrada.
+- **Container:** no root, no capabilities, read-only root filesystem, no published ports and with limits. There are two
+  images, pinned by digest.
+- **Network:** internal and dedicated. Only the database and its project's app are on it; no Internet egress. The tests
+  in `isolation.test.ts` check that another app cannot reach it.
+- **App user:** not a superuser, so it cannot run programs in the PostgreSQL container. The superuser password is random
+  and not stored: the worker administers through the local socket.
+- **App password:** generated when the database is created, stored encrypted and shown masked by the dashboard. It is in
+  the app container's variables, with what was said above about `docker inspect`.
+- **Importing a backup:** loaded with the app user and in a single transaction. Only the `pg_dump -Fc` format is
+  accepted; plain-text SQL is rejected.
+- **Backups:** they are **on the same disk and unencrypted**. They contain all the app's data: treat them as such when
+  you download them. Every download is recorded.
 
-Cómo se hacen, se restauran y se sacan del servidor está en [backups.md](backups.md).
+How they are made, restored and taken off the server is in [backups.md](backups.md).
 
-## Página «Servidor», rutas externas y alertas
+## Server page, external routes and alerts
 
-- **Servidor.** Enseña todos los contenedores de la máquina, también los que no son de Launchpad, y es de solo
-  lectura. El worker copia campo a campo lo permitido (`toServiceInfo` en `apps/worker/src/services.ts`): nunca
-  salen las variables, los comandos, las rutas del servidor ni las IP de sus redes. Los logs de un contenedor ajeno
-  se activan uno a uno, con un aviso, y la activación queda registrada.
-- **Rutas externas.** Publican un servicio del servidor que no despliega Launchpad, por una red dedicada sin
-  salida. El destino no puede ser una IP ni un componente de Launchpad, y el worker lo vuelve a comprobar al
-  aplicar la ruta. Launchpad no añade autenticación: lo que publiques queda abierto a Internet.
-- **Alertas.** Solo se admiten direcciones de webhook de Discord, para que el worker no haga peticiones a otros
-  sitios. Los mensajes pasan por el mismo ocultador que los logs, con sus mismas excepciones, y no pueden mencionar
-  a nadie.
+- **Server.** Shows all containers on the machine, including those that are not Launchpad's, and is read-only. The worker
+  copies what is allowed field by field (`toServiceInfo` in `apps/worker/src/services.ts`): variables, commands, server
+  paths and network IPs never come out. Logs of a foreign container are enabled one by one, with a warning, and the
+  activation is recorded.
+- **External routes.** They publish a server service that Launchpad does not deploy, over a dedicated network with no
+  egress. The target cannot be an IP or a Launchpad component, and the worker checks it again when applying the route.
+  Launchpad adds no authentication: what you publish is open to the Internet.
+- **Alerts.** Only Discord webhook addresses are accepted, so the worker makes no requests to other sites. Messages go
+  through the same redactor as logs, with its same exceptions, and cannot mention anyone.
 
-## Vulnerabilidad conocida y aceptada
+## Known and accepted vulnerability
 
-Un escaneo de la imagen del worker avisa de una vulnerabilidad alta:
-[CVE-2026-92543](https://github.com/advisories/GHSA-7cfq-22r6-qp73), en `github.com/docker/docker` 28.5.2, una biblioteca
-que `docker-buildx` 0.39.1 lleva dentro. Una respuesta DNS preparada puede hacer que Docker dé por «inseguro» un registro
-de imágenes y descargue sin comprobar su certificado.
+A scan of the worker image reports a high-severity vulnerability:
+[CVE-2026-92543](https://github.com/advisories/GHSA-7cfq-22r6-qp73), in `github.com/docker/docker` 28.5.2, a library that
+`docker-buildx` 0.39.1 carries inside. A crafted DNS response can make Docker treat an image registry as "insecure" and
+download without checking its certificate.
 
-- **No tiene versión corregida** en esa biblioteca. El fallo se arregló en Docker Engine 29.8.2, que se publica con otro
-  nombre de módulo.
-- **El código con el fallo no está en la imagen.** De esa biblioteca, `docker-buildx` solo incluye un paquete que inventa
-  nombres, `pkg/namesgenerator`. Es lo único que enseña esta orden:
+- **It has no fixed version** in that library. The bug was fixed in Docker Engine 29.8.2, which is published under another
+  module name.
+- **The code with the bug is not in the image.** From that library, `docker-buildx` only includes a package that makes up
+  names, `pkg/namesgenerator`. It is the only thing this command shows:
 
   ```bash
   docker run --rm golang:1.27-alpine sh -c 'mkdir /m && cd /m && go mod init m && go get github.com/docker/buildx/cmd/buildx@v0.39.1 &&
     go list -deps github.com/docker/buildx/cmd/buildx' 2>/dev/null | grep '^github.com/docker/docker/'
   ```
 
-- **Mitigación:** quien descarga imágenes es el Docker del servidor. Usa la versión 29.8.2 o posterior, no configures
-  registros inseguros y no silencies el aviso.
-- **Hay que revisarla en cada versión de Launchpad** y cada vez que cambie `BUILDX_VERSION` en `apps/worker/Dockerfile`: se
-  repite la orden con la versión nueva. Si sale algún otro paquete, deja de estar aceptada hasta analizarlo. Si no sale
-  ninguno, se quita este apartado.
+- **Mitigation:** the server's Docker is who downloads images. Use version 29.8.2 or later, don't configure insecure
+  registries and don't silence the warning.
+- **It has to be reviewed on every Launchpad version** and every time `BUILDX_VERSION` changes in
+  `apps/worker/Dockerfile`: run the command with the new version. If any other package shows up, it stops being accepted
+  until analyzed. If none does, this section is removed.
 
-Aceptada el 22 de diciembre de 2026 para la 1.0.0.
+Accepted on 22 December 2026 for 1.0.0.
 
-## Qué no protege
+## What it does not protect
 
-- **Un fallo de Docker o del núcleo.** Los contenedores no son máquinas virtuales. No se usa `userns-remap`: root
-  dentro de un contenedor es root fuera. Las apps no son root; el worker sí, y las imágenes oficiales de PostgreSQL
-  y Redis se usan tal cual.
-- **Un repositorio malicioso.** Un build puede llegar a servicios del servidor, y una app tiene salida a Internet y
-  a la red local.
-- **Que te roben la sesión o la contraseña del administrador.** Con ellas se puede desplegar cualquier cosa. No hay
-  segundo factor.
-- **Probar contraseñas desde muchas direcciones.** El límite de acceso es por IP y la cuenta no se bloquea. Lo que lo
-  hace inviable es una contraseña larga: el mínimo son 12 caracteres.
-- **Paquetes vulnerables.** No se analizan las imágenes de las apps. Las imágenes base se fijan por etiqueta, no
-  por resumen, salvo las de las bases de datos gestionadas. Las de Launchpad aplican los parches de Alpine al
-  construirse, pero Docker puede reutilizar esa capa: para rehacerla siempre, construye con `--pull --no-cache`.
-- **Perder el servidor.** No hay copias automáticas fuera de él.
-- **Una avalancha de tráfico.** Los límites frenan abusos pequeños, no un ataque de denegación de servicio.
-- **Tus apps.** Launchpad no les añade cabeceras, autenticación ni un filtro de peticiones.
-- **Un servidor compartido con otras personas.** Quien esté en el grupo `docker` o pueda leer el `.env` lo controla
-  todo.
+- **A Docker or kernel bug.** Containers are not virtual machines. `userns-remap` is not used: root inside a container is
+  root outside. Apps are not root; the worker is, and the official PostgreSQL and Redis images are used as they are.
+- **A malicious repository.** A build can reach server services, and an app has access to the Internet and the local
+  network.
+- **Someone stealing the administrator's session or password.** With them anything can be deployed. There is no second
+  factor.
+- **Password guessing from many addresses.** The sign-in limit is per IP and the account is not locked. What makes it
+  unfeasible is a long password: the minimum is 12 characters.
+- **Vulnerable packages.** App images are not scanned. Base images are pinned by tag, not digest, except the managed
+  database ones. Launchpad's apply Alpine patches when built, but Docker may reuse that layer: to always redo it, build
+  with `--pull --no-cache`.
+- **Losing the server.** There are no automatic backups off it.
+- **A flood of traffic.** The limits slow down small abuses, not a denial-of-service attack.
+- **Your apps.** Launchpad adds no headers, authentication or request filter to them.
+- **A server shared with other people.** Whoever is in the `docker` group or can read `.env` controls everything.
 
-## Cómo comprobarlo
+## How to check it
 
 ```bash
-pnpm test                                                                  # necesita Docker, PostgreSQL y Redis
-pnpm --filter @launchpad/worker exec vitest run test/isolation.test.ts     # aislamiento, desde dentro de una app
-pnpm test:instalacion                                                      # instalación completa de extremo a extremo
-sudo sh infra/host/isolation-check.sh                                      # en el servidor: reglas y aislamiento
+pnpm test                                                                  # needs Docker, PostgreSQL and Redis
+pnpm --filter @launchpad/worker exec vitest run test/isolation.test.ts     # isolation, from inside an app
+pnpm test:instalacion                                                      # full end-to-end installation
+sudo sh infra/host/isolation-check.sh                                      # on the server: rules and isolation
 ```
 
-El CI pasa las tres primeras en Linux, en x64 y en ARM64. Los tests usan Docker, PostgreSQL, Redis y Caddy reales.
-Cómo preparar el entorno está en [development.md](development.md).
+CI runs the first three on Linux, on x64 and ARM64. The tests use real Docker, PostgreSQL, Redis and Caddy. How to set up
+the environment is in [development.md](development.md).
