@@ -1,51 +1,49 @@
-# Contribuir
+# Contributing
 
-Launchpad es un proyecto personal, está terminado y en mantenimiento. Se agradece la ayuda, pero no va a crecer en
-funciones.
+Launchpad is a personal project, finished and in maintenance. Help is appreciated, but it will not grow in features.
 
-## Qué encaja
+## What fits
 
-- **Errores**, con los pasos para reproducirlos. Mejor aún si traes un test que falle.
-- **Problemas de seguridad**, siempre en privado: [SECURITY.md](SECURITY.md).
-- **Documentación** que esté mal, falte o no se entienda.
-- **Actualizaciones** de dependencias que corrijan un fallo o una vulnerabilidad.
+- **Bugs**, with the steps to reproduce them. Even better with a failing test.
+- **Security issues**, always in private: [SECURITY.md](SECURITY.md).
+- **Documentation** that is wrong, missing or hard to understand.
+- Dependency **updates** that fix a bug or a vulnerability.
 
-## Qué no encaja
+## What does not fit
 
-Funciones nuevas, otros proveedores de Git o de DNS, varios usuarios o varios servidores. No es que sean malas
-ideas: es que Launchpad está hecho para una persona y un servidor. Si las necesitas, haz un _fork_ (la licencia es
-MIT) o mira [las alternativas](README.md#por-qué-no-coolify-dokploy-o-caprover).
+New features, other Git or DNS providers, multiple users or multiple servers. They are not bad ideas: Launchpad is
+built for one person and one server. If you need them, fork it (the license is MIT) or look at the alternatives.
 
-Antes de preparar un cambio grande, abre una incidencia y lo hablamos. Así no trabajas en balde.
+Before preparing a large change, open an issue so we can talk about it first. That way no work is wasted.
 
-## Antes de enviar un cambio
+## Before sending a change
 
-El entorno se prepara como explica [docs/development.md](docs/development.md): Node 24, pnpm y Docker. Después:
+Set up the environment as described in [docs/development.md](docs/development.md): Node 24, pnpm and Docker. Then:
 
 ```bash
-pnpm lint          # también el formato: `pnpm format` lo arregla
+pnpm lint          # formatting too: `pnpm format` fixes it
 pnpm typecheck
-pnpm test          # usa PostgreSQL, Redis, Docker y Caddy de verdad
+pnpm test          # uses real PostgreSQL, Redis, Docker and Caddy
 pnpm build
-pnpm --filter @launchpad/web test:e2e    # si tocas el panel: sus pruebas en un navegador
+pnpm --filter @launchpad/web test:e2e    # if you touch the dashboard: its browser tests
 ```
 
-El CI pasa todo esto y, además, instala la plataforma entera (`pnpm test:instalacion`). Esa prueba necesita el
-puerto 80 libre, se niega a empezar si ya hay un `.env` o un Launchpad en la máquina, y al terminar borra lo que ha
-creado.
+CI runs all of this and also installs the whole platform (`pnpm test:instalacion`). That test needs port 80 free,
+refuses to start if there is already a `.env` or a Launchpad on the machine, and deletes what it created when it ends.
 
-- **Un error corregido lleva un test** que falle sin la corrección.
-- **Si cambia lo que ve quien lo usa o lo instala**, actualiza su documento y el [CHANGELOG.md](CHANGELOG.md).
-- **Ni secretos ni datos reales** en el código, los tests o las capturas. Usa `example.com` y valores inventados.
+- **A fixed bug comes with a test** that fails without the fix.
+- **If what users or installers see changes**, update its document and [CHANGELOG.md](CHANGELOG.md).
+- **No real secrets or data** in code, tests or screenshots. Use `example.com` and made-up values.
+- **Every user-facing text goes in both languages**, as `tr('español', 'English')`. Code comments are in Spanish.
 
 ## Commits
 
-Pequeños, en español y con [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/):
+Small, following [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 
 ```text
-fix(worker): los errores de la base de datos dicen su causa, no la consulta ni sus parámetros
-docs: explicar cómo rotar la clave maestra
+fix(worker): database errors report their cause, not the query or its parameters
+docs: explain how to rotate the master key
 ```
 
-Tipos: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `ci`. El ámbito (`api`, `worker`, `web`, `shared`, `db`)
-es opcional. Al enviar un cambio aceptas que se publique con la [licencia MIT](LICENSE) del proyecto.
+Types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `ci`. The scope (`api`, `worker`, `web`, `shared`, `db`) is
+optional. By sending a change you agree to publish it under the project's [MIT license](LICENSE).

@@ -1,43 +1,43 @@
-# Política de seguridad
+# Security policy
 
-## Versiones con soporte
+## Supported versions
 
-| Versión            | Correcciones de seguridad |
-| ------------------ | ------------------------- |
-| 1.0.x              | Sí                        |
-| Anteriores a 1.0.0 | No                        |
+| Version          | Security fixes |
+| ---------------- | -------------- |
+| 1.0.x            | Yes            |
+| Earlier than 1.0 | No             |
 
-Launchpad está en mantenimiento y lo lleva una sola persona. Los avisos se atienden, pero sin un plazo garantizado.
+Launchpad is in maintenance and run by a single person. Reports are handled, but with no guaranteed timeframe.
 
-## Cómo avisar
+## How to report
 
-**No abras una incidencia pública.** Usa el
-[aviso privado de GitHub](https://github.com/xavki/launchpad-selfhosted/security/advisories/new): solo lo ven quien
-lo envía y quien mantiene el proyecto.
+**Do not open a public issue.** Use
+[GitHub's private report](https://github.com/xavki/launchpad-selfhosted/security/advisories/new): only the reporter and
+the maintainer can see it.
 
-Ayuda que incluyas:
+It helps to include:
 
-- la versión o el commit;
-- qué se consigue y desde dónde: Internet, una app desplegada o el panel;
-- los pasos para reproducirlo;
-- los logs que hagan falta, **sin secretos**.
+- the version or commit;
+- what can be achieved and from where: the Internet, a deployed app or the dashboard;
+- the steps to reproduce it;
+- the necessary logs, **without secrets**.
 
-Cuando haya una corrección, se publicará una versión nueva y el aviso. Si quieres, con tu nombre.
+Once there is a fix, a new version and the advisory will be published. With your name, if you like.
 
-## Qué entra
+## In scope
 
-- Entrar en el panel, o hacer algo desde fuera, sin ser el administrador.
-- Lanzar un deploy con un webhook sin la firma correcta.
-- Que una app desplegada llegue a Docker, a otra app, a los datos de Launchpad o a la configuración de Caddy; o al
-  servidor, con las reglas del cortafuegos puestas.
-- Que un secreto salga por la API, el panel o los logs, fuera de las excepciones documentadas.
+- Getting into the dashboard, or doing something from outside, without being the administrator.
+- Triggering a deploy with a webhook that lacks the right signature.
+- A deployed app reaching Docker, another app, Launchpad's data or Caddy's configuration; or the server, with the
+  firewall rules in place.
+- A secret leaking through the API, the dashboard or the logs, outside the documented exceptions.
 
-## Qué no entra
+## Out of scope
 
-- Los límites que [docs/security.md](docs/security.md) ya describe. Por ejemplo: un build puede llegar a servicios
-  del servidor, los valores cortos no se ocultan en los logs y no hay segundo factor.
-- Lo que exige ser ya el administrador, o tener acceso al servidor o a Docker.
-- La denegación de servicio por volumen de tráfico.
-- Los fallos de Docker, Caddy, PostgreSQL o Redis: avisa a cada proyecto. Sí entran si la causa es cómo los usa
-  Launchpad.
-- Los fallos de las apps que tú despliegas.
+- The limits already described in [docs/security.md](docs/security.md). For example: a build can reach services on the
+  server, short values are not hidden in logs and there is no second factor.
+- Anything that requires already being the administrator, or having access to the server or Docker.
+- Denial of service through traffic volume.
+- Bugs in Docker, Caddy, PostgreSQL or Redis: report them to each project. They are in scope if the cause is how
+  Launchpad uses them.
+- Bugs in the apps you deploy.

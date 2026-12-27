@@ -1,11 +1,11 @@
-# Avisos de terceros
+# Third-party notices
 
-Launchpad se distribuye con licencia MIT (ver [LICENSE](LICENSE)). Este repositorio incluye código o recursos
-copiados de los proyectos siguientes, que conservan su propia licencia y atribución:
+Launchpad is distributed under the MIT license (see [LICENSE](LICENSE)). This repository includes code or assets copied
+from the following projects, which keep their own license and attribution:
 
 ## shadcn/ui (MIT)
 
-Los componentes de `apps/web/src/components/ui/` se generaron con shadcn/ui y se adaptaron.
+The components in `apps/web/src/components/ui/` were generated with shadcn/ui and adapted.
 
 ```text
 MIT License
@@ -33,8 +33,8 @@ SOFTWARE.
 
 ## Lucide (ISC)
 
-`apps/web/public/favicon.svg` es el icono «rocket» de Lucide. Los iconos del panel se usan a través del paquete
-`lucide-react` (dependencia npm, misma licencia).
+`apps/web/public/favicon.svg` is Lucide's "rocket" icon. The dashboard icons are used through the `lucide-react` package
+(npm dependency, same license).
 
 ```text
 ISC License
@@ -52,22 +52,22 @@ DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS 
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## Dependencias npm
+## npm dependencies
 
-No se copian en el repositorio: las instala `pnpm install` según `pnpm-lock.yaml`, cada una con su licencia.
-Revisión del 2026-12-22 (`pnpm licenses list`): las de producción son MIT, ISC, Apache-2.0, BSD-3-Clause, 0BSD y
-Unlicense; las de desarrollo añaden BSD-2-Clause, BlueOak-1.0.0, MPL-2.0 y CC-BY-4.0 (datos de `caniuse-lite`).
-Ninguna es copyleft fuerte.
+They are not copied into the repository: `pnpm install` installs them according to `pnpm-lock.yaml`, each with its own
+license. Reviewed on 2026-12-22 (`pnpm licenses list`): production ones are MIT, ISC, Apache-2.0, BSD-3-Clause, 0BSD and
+Unlicense; development ones add BSD-2-Clause, BlueOak-1.0.0, MPL-2.0 and CC-BY-4.0 (`caniuse-lite` data). None is strong
+copyleft.
 
-## Imágenes de contenedor
+## Container images
 
-Las descarga Docker en el servidor de quien instala Launchpad; este repositorio no las redistribuye y la licencia MIT
-de Launchpad no se aplica a ellas. Cada imagen tiene la suya:
+Docker downloads them on the server of whoever installs Launchpad; this repository does not redistribute them and
+Launchpad's MIT license does not apply to them. Each image has its own:
 
-| Imagen                                             | Uso                              | Licencia del software                                                                                        |
-| -------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `caddy` + módulo `caddy-dns/cloudflare`            | Proxy inverso y certificados     | Apache-2.0                                                                                                   |
-| `postgres:17-alpine`, `postgres:17.12-alpine`      | BD de Launchpad y BD gestionadas | PostgreSQL License                                                                                           |
-| `pgvector/pgvector`                                | BD gestionadas con vectores      | PostgreSQL License                                                                                           |
-| `redis:7-alpine` (hoy 7.4.x)                       | Cola y streams                   | Desde Redis 7.4: RSALv2 / SSPLv1 (permiten el uso propio; restringen ofrecer Redis como servicio a terceros) |
-| `node`, `busybox` (sonda HTTP) y bases de las apps | Builds y ejecución               | Las de cada imagen                                                                                           |
+| Image                                              | Use                               | Software license                                                                            |
+| -------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------- |
+| `caddy` + `caddy-dns/cloudflare` module            | Reverse proxy and certificates    | Apache-2.0                                                                                  |
+| `postgres:17-alpine`, `postgres:17.12-alpine`      | Launchpad's and managed databases | PostgreSQL License                                                                          |
+| `pgvector/pgvector`                                | Managed databases with vectors    | PostgreSQL License                                                                          |
+| `redis:7-alpine` (7.4.x today)                     | Queue and streams                 | Since Redis 7.4: RSALv2 / SSPLv1 (allow your own use; restrict offering Redis as a service) |
+| `node`, `busybox` (HTTP probe) and app base images | Builds and runtime                | Those of each image                                                                         |

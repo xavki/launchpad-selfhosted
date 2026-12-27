@@ -1,90 +1,90 @@
-# Cambios
+# Changelog
 
-El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones,
-[SemVer](https://semver.org/lang/es/).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- **English.** The dashboard, API messages, deploy logs and alerts are now in English by default, with Spanish
+  available: a switch in the dashboard, and `LAUNCHPAD_LANG=es` in `.env` for the server.
 
 ## [1.0.0] - 2026-12-22
 
-Primera versión con número. Si ya tenías Launchpad instalado, lee antes [Al actualizar](#al-actualizar).
+First numbered version. If you already had Launchpad installed, read [When updating](#when-updating) first.
 
-### Añadido
+### Added
 
-- `.env.production.example`: para instalar basta con 6 valores. El resto se deduce del dominio.
-- Las bases de datos gestionadas avisan si se ha perdido su volumen. El panel dice la fecha y ofrece restaurar una
-  copia. Antes se recreaban vacías y el aviso decía que no se había perdido nada.
-- La copia diaria se hace igualmente si el worker estaba parado a su hora.
-- La `MASTER_KEY` se puede rotar con la imagen de producción ([cómo](docs/configuration.md#cambiar-la-master_key)).
-- El panel muestra la versión al pie.
-- Comprobaciones de salud en Caddy, la API y el panel: `up -d --wait` espera a que respondan. El worker no tiene.
-- Guías de [configuración](docs/configuration.md), [uso](docs/usage.md), [actualización](docs/update.md),
-  [copias](docs/backups.md), [problemas frecuentes](docs/troubleshooting.md) y [desarrollo](docs/development.md).
-- Una prueba que instala la plataforma entera y la usa (`pnpm test:instalacion`), que también pasa el CI, y pruebas
-  del panel en un navegador.
+- `.env.production.example`: 6 values are enough to install. The rest is derived from the domain.
+- Managed databases report when their volume has been lost. The dashboard shows the date and offers to restore a
+  backup. Before, they were recreated empty and the notice said nothing had been lost.
+- The daily backup is made anyway if the worker was stopped at its time.
+- The `MASTER_KEY` can be rotated with the production image ([how](docs/configuration.md#cambiar-la-master_key)).
+- The dashboard shows the version in the footer.
+- Health checks on Caddy, the API and the dashboard: `up -d --wait` waits for them to respond. The worker has none.
+- Guides for [configuration](docs/configuration.md), [usage](docs/usage.md), [updating](docs/update.md),
+  [backups](docs/backups.md), [troubleshooting](docs/troubleshooting.md) and [development](docs/development.md).
+- A test that installs the whole platform and uses it (`pnpm test:instalacion`), also run by CI, and browser tests for
+  the dashboard.
 
-### Cambiado
+### Changed
 
-- **Importar una base de datos solo admite el formato de `pg_dump -Fc`.** El SQL en texto (`.sql`) se rechaza.
-- Restaurar o importar una base de datos y desplegar su proyecto ya no pueden coincidir. Lo segundo que se pida se
-  rechaza con un mensaje claro, y un push que llegue entretanto espera.
-- Al parar, el worker espera hasta 2 minutos al trabajo en curso, salvo que PostgreSQL o Redis ya se hayan parado.
-- Los logs de los contenedores de la plataforma rotan (3 ficheros de 10 MB). La API tiene un tope de 768 MB de
-  memoria, y el panel, de 256 MB.
-- El script que comprueba el aislamiento es ahora `infra/host/isolation-check.sh`. Si falta la regla opcional, lo
-  dice como aviso y no como fallo.
-- Se retira `docker-compose.prod.fallback-8443.yml`. Para usar otro puerto está `LP_HTTPS_PORT`.
+- **Importing a database only accepts the `pg_dump -Fc` format.** Plain-text SQL (`.sql`) is rejected.
+- Restoring or importing a database and deploying its project can no longer overlap. Whichever is requested second is
+  rejected with a clear message, and a push arriving meanwhile waits.
+- When stopping, the worker waits up to 2 minutes for the current job, unless PostgreSQL or Redis have already stopped.
+- Platform container logs rotate (3 files of 10 MB). The API is capped at 768 MB of memory and the dashboard at 256 MB.
+- The isolation check script is now `infra/host/isolation-check.sh`. If the optional rule is missing, it reports a
+  warning instead of a failure.
+- `docker-compose.prod.fallback-8443.yml` is gone. Use `LP_HTTPS_PORT` for another port.
 
-### Corregido
+### Fixed
 
-- **Restaurar o importar no deja la base de datos a medias.** Antes se guarda una copia, y si algo falla o el
-  worker muere, se vuelve a cargar. Si ni eso es posible, el panel lo dice y no se retira ninguna copia hasta que
-  restaures una. Una operación interrumpida ya no la deja bloqueada.
-- Un corte breve de PostgreSQL, Docker o Caddy durante un deploy ya no lo pierde ni bloquea el proyecto.
-- Si Caddy se reinicia durante un build, las rutas vuelven en unos segundos. Antes esperaban a que acabase.
-- Un deploy que se corta mientras arranca la versión nueva avisa como cualquier otro deploy fallido.
-- Descargar e importar copias funciona con las imágenes de producción.
-- Caddy y el panel arrancan aunque el repositorio se haya clonado con permisos restringidos (`umask 077`).
-- Quedarse sin disco durante una copia da un error claro y una alerta, y no tumba el worker.
-- Una operación que se dio por fallida porque la cola no respondía ya no puede ejecutarse sola más tarde.
-- Un push que no se pudo encolar se puede reenviar desde GitHub. Antes se descartaba por repetido.
-- Borrar un proyecto con la cola caída, o con PostgreSQL, Docker o Caddy sin responder un momento, ya no deja su app
-  publicada ni se salta su copia final.
-- Panel: una sesión caducada o un corte de red no borran lo escrito, los errores salen junto a su botón, los logs
-  dicen por qué se cortan y las acciones que cortan el servicio piden confirmación.
-- Panel: se puede usar con el teclado y en pantallas pequeñas, y el contraste es suficiente en claro y en oscuro.
+- **A restore or import no longer leaves the database half done.** A backup is made first, and if something fails or the
+  worker dies, it is loaded again. If even that is impossible, the dashboard says so and no backup is removed until you
+  restore one. An interrupted operation no longer leaves the database locked.
+- A brief outage of PostgreSQL, Docker or Caddy during a deploy no longer loses it or locks the project.
+- If Caddy restarts during a build, routes come back within seconds. Before, they waited for the build to finish.
+- A deploy cut off while the new version is starting raises an alert like any other failed deploy.
+- Downloading and importing backups works with the production images.
+- Caddy and the dashboard start even if the repository was cloned with restricted permissions (`umask 077`).
+- Running out of disk during a backup gives a clear error and an alert, and does not take the worker down.
+- An operation given up as failed because the queue did not respond can no longer run on its own later.
+- A push that could not be queued can be redelivered from GitHub. Before, it was discarded as a duplicate.
+- Deleting a project with the queue down, or with PostgreSQL, Docker or Caddy briefly unresponsive, no longer leaves
+  its app published or skips its final backup.
+- Dashboard: an expired session or a network drop no longer erases what you typed, errors appear next to their button,
+  logs say why they were cut off and actions that interrupt service ask for confirmation.
+- Dashboard: usable with the keyboard and on small screens, with enough contrast in light and dark modes.
 
-### Seguridad
+### Security
 
-- El token de Cloudflare solo lo recibe Caddy, y el webhook de Discord, solo el worker.
-- El panel lleva una política de contenido que no permite scripts en línea ni incrustarlo en otra página.
-- Al cerrar la sesión se cortan los logs que hubiera abiertos en directo.
-- Los webhooks tienen un tope de entregas a la vez y un plazo para recibirlas, también antes de comprobar la firma.
-- El cortafuegos impide que un build llegue a los metadatos de la nube. **Sigue pudiendo llegar a otros servicios
-  del servidor.**
-- La API y el panel ya no tienen ninguna capacidad de Linux, y el contenedor del panel deja de ser root. **El
-  worker sigue siendo root**, y su acceso a Docker equivale a serlo en el servidor.
-- Las imágenes se construyen con los parches de Alpine. Las de la API y el worker ya no llevan `npm`. Caddy y el
-  `docker buildx` del worker se compilan con bibliotecas corregidas que sus versiones publicadas aún no traen.
-- Un sitio estático sin `Dockerfile` cuyo repositorio trae un `.dockerignore` ya no publica la carpeta `.git`.
-- Lo que imprime la comprobación de salud de una app pasa por el ocultador de secretos, con sus excepciones de
-  siempre.
-- Los errores de PostgreSQL que el worker guarda o enseña en el panel dicen la causa, sin la consulta ni sus
-  parámetros.
-- Queda un aviso alto en una biblioteca de terceros, CVE-2026-92543. No tiene corrección y su código no está en la imagen:
-  [por qué se acepta](docs/security.md#vulnerabilidad-conocida-y-aceptada).
+- Only Caddy receives the Cloudflare token, and only the worker receives the Discord webhook.
+- The dashboard has a content policy that forbids inline scripts and embedding it in another page.
+- Signing out cuts any live logs still open.
+- Webhooks have a cap on simultaneous deliveries and a time limit to receive them, also before checking the signature.
+- The firewall stops a build from reaching cloud metadata. **It can still reach other services on the server.**
+- The API and the dashboard no longer have any Linux capability, and the dashboard container is no longer root. **The
+  worker is still root**, and its access to Docker is equivalent to root on the server.
+- Images are built with Alpine patches. The API and worker images no longer ship `npm`. Caddy and the worker's
+  `docker buildx` are compiled with fixed libraries that their published versions do not include yet.
+- A static site without a `Dockerfile` whose repository has a `.dockerignore` no longer publishes the `.git` folder.
+- The output of an app's health check goes through the secret redactor, with its usual exceptions.
+- PostgreSQL errors stored or shown by the worker give the cause, without the query or its parameters.
+- One high-severity warning remains in a third-party library, CVE-2026-92543. It has no fix and its code is not in the
+  image: [why it is accepted](docs/security.md#vulnerabilidad-conocida-y-aceptada).
 
-### Al actualizar
+### When updating
 
-Los pasos están en [docs/update.md](docs/update.md). Lo que cambia:
+The steps are in [docs/update.md](docs/update.md). What changes:
 
-- **Los ficheros `.sql` ya no se pueden importar.** Al cargar uno, `psql` obedece también órdenes que lanzan
-  programas, y además se podían corromper los acentos. Cómo convertirlo está en la
-  [guía de uso](docs/usage.md#importar-una-base-de-datos).
-- **El script del cortafuegos tiene una regla nueva.** Si lo tienes instalado, cópialo otra vez y vuelve a
-  ejecutarlo.
-- **Si tienes un sitio estático sin `Dockerfile` y con `.dockerignore`, despliégalo otra vez.** Hasta entonces, la
-  versión en marcha puede seguir publicando la carpeta `.git` de su repositorio.
-- Tu `.env` sigue valiendo: lo que esté escrito en él manda sobre lo que se deduce del dominio.
-- La migración solo añade dos columnas, que las versiones anteriores ignoran. Para volver atrás no hace falta
-  restaurar la base de datos.
+- **`.sql` files can no longer be imported.** When loading one, `psql` also obeys commands that launch programs, and
+  accents could get corrupted. How to convert it is in the [usage guide](docs/usage.md#importar-una-base-de-datos).
+- **The firewall script has a new rule.** If you installed it, copy it again and run it again.
+- **If you have a static site without a `Dockerfile` and with a `.dockerignore`, deploy it again.** Until then, the
+  running version may still be publishing its repository's `.git` folder.
+- Your `.env` is still valid: whatever is written in it wins over what is derived from the domain.
+- The migration only adds two columns, which earlier versions ignore. Going back does not require restoring the database.
 
 [1.0.0]: https://github.com/xavki/launchpad-selfhosted/releases/tag/v1.0.0

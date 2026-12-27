@@ -4,7 +4,7 @@
 
 **Deploy your own apps to your server with `git push`.** A personal mini-Vercel, for a single administrator.
 
-_The user interface and the rest of the documentation are in Spanish._
+_The dashboard and server messages are in English, with Spanish available. The guides in `docs/` are still in Spanish._
 
 You run `git push`. Launchpad clones the repository, builds the image, starts the new version next to the previous one
 and checks that it responds. Only then does it switch the traffic over, at `https://<name>.your-domain`. If something
@@ -33,18 +33,18 @@ GitHub repositories** on it without depending on an external platform.
 
 ## What it does
 
-| Feature                 | Details                                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **Deploys**             | On every push to the chosen branch, or with a button. Uses your `Dockerfile`; without one, detects Node and static sites |
-| **Zero-downtime switch** | The new version gets traffic only once it responds. There is a stop-first strategy for apps that can't run two copies |
-| **Rollback**            | Go back to a previous version in one click, without building it again                                           |
-| **HTTPS**               | A wildcard certificate that renews itself. Publishing a new app doesn't request another one                     |
-| **Variables and secrets** | Encrypted with AES-256-GCM. The token for private repositories too                                            |
-| **PostgreSQL**          | One per project in one click, with `pgvector` if you want it. Daily backup, download, restore and import        |
-| **Migrations**          | A command that runs before each version. If it fails, nothing is deployed                                       |
-| **Logs and monitoring** | Live build and app logs. CPU, memory and status of each app and of the server                                   |
-| **Discord alerts**      | Failed deploy, app down, repeated restarts, database down or failed backup                                      |
-| **External routes**     | Publish, with the same HTTPS, a server service that Launchpad doesn't deploy                                    |
+| Feature                   | Details                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Deploys**               | On every push to the chosen branch, or with a button. Uses your `Dockerfile`; without one, detects Node and static sites |
+| **Zero-downtime switch**  | The new version gets traffic only once it responds. There is a stop-first strategy for apps that can't run two copies    |
+| **Rollback**              | Go back to a previous version in one click, without building it again                                                    |
+| **HTTPS**                 | A wildcard certificate that renews itself. Publishing a new app doesn't request another one                              |
+| **Variables and secrets** | Encrypted with AES-256-GCM. The token for private repositories too                                                       |
+| **PostgreSQL**            | One per project in one click, with `pgvector` if you want it. Daily backup, download, restore and import                 |
+| **Migrations**            | A command that runs before each version. If it fails, nothing is deployed                                                |
+| **Logs and monitoring**   | Live build and app logs. CPU, memory and status of each app and of the server                                            |
+| **Discord alerts**        | Failed deploy, app down, repeated restarts, database down or failed backup                                               |
+| **External routes**       | Publish, with the same HTTPS, a server service that Launchpad doesn't deploy                                             |
 
 ## How it is built
 

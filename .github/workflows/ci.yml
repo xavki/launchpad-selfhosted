@@ -70,7 +70,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Instalar dependencias
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       # El lint no depende de la arquitectura: basta con ejecutarlo una vez.
@@ -80,13 +80,13 @@ jobs:
 
       # Los tests del worker necesitan Docker con el plugin buildx. Si el runner no lo trae,
       # mejor fallar aquí con un mensaje claro que a mitad de los tests.
-      - name: Docker y buildx disponibles
+      - name: Docker and buildx available
         run: docker version && docker buildx version
 
       # Imagen de Caddy de Launchpad (con el módulo DNS de Cloudflare) en la arquitectura del runner:
       # comprueba que compila en amd64 y en arm64 y que las tres plantillas (local, staging,
       # production) son válidas. El token es FICTICIO (solo formato): no se pide ningún certificado.
-      - name: Imagen de Caddy y plantillas
+      - name: Caddy image and templates
         run: |
           node infra/caddy/generate-templates.mjs --check
           docker build -t launchpad-caddy:test infra/caddy
@@ -112,7 +112,7 @@ jobs:
       # Confirman que los Dockerfiles compilan y que las imágenes arrancan de verdad (no solo que
       # `pnpm build` no falla): un fallo real al ejecutar `node dist/index.mjs` en la imagen de la
       # API (una subruta de @launchpad/shared sin empaquetar) solo apareció al probar esto.
-      - name: Imágenes de producción (api, worker, web)
+      - name: Production images (api, worker, web)
         run: |
           docker buildx build --load -f apps/api/Dockerfile -t launchpad-api:test .
           docker buildx build --load -f apps/worker/Dockerfile -t launchpad-worker:test .
@@ -181,7 +181,7 @@ jobs:
         run: pnpm test
 
       # El panel compilado, en un navegador de verdad y con la API simulada. No depende de la arquitectura.
-      - name: Pruebas del panel en un navegador
+      - name: Dashboard browser tests
         if: matrix.arch == 'x64'
         run: |
           pnpm --filter @launchpad/web exec playwright install --with-deps chromium
@@ -192,5 +192,5 @@ jobs:
 
       # La plataforma entera como en un servidor: compose de producción (modo local), panel, despliegues, BD
       # gestionada, copias, webhook, rollback y caída del worker. Al final, cuando ya nada más usa Docker.
-      - name: Instalación completa de extremo a extremo
+      - name: Full end-to-end install
         run: pnpm test:instalacion
