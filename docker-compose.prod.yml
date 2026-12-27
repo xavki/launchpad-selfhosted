@@ -36,7 +36,7 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: launchpad
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta en el .env (ver docs/install.md)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing in .env (see docs/install.md)}
       POSTGRES_DB: launchpad
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -74,7 +74,7 @@ services:
       # `staging` sirve para probar el certificado sin gastar los límites de Let's Encrypt.
       # Cambia LP_TLS_MODE=staging a production en el .env y "docker compose up -d --build caddy".
       LP_TLS_MODE: ${LP_TLS_MODE:-production}
-      LP_BASE_DOMAIN: ${LP_BASE_DOMAIN:?falta en el .env (ver docs/install.md)}
+      LP_BASE_DOMAIN: ${LP_BASE_DOMAIN:?missing in .env (see docs/install.md)}
       # Admin API SOLO en la IP de Caddy en la red de control (nunca en las redes de las apps).
       LP_ADMIN_LISTEN: 10.201.0.2:2019
       LP_PANEL_API: api:4000
