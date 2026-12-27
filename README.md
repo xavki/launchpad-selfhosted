@@ -4,7 +4,7 @@
 
 **Deploy your own apps to your server with `git push`.** A personal mini-Vercel, for a single administrator.
 
-_The dashboard and server messages are in English, with Spanish available. The guides in `docs/` are still in Spanish._
+_The dashboard and server messages are in English, with Spanish available. Code comments are in Spanish._
 
 You run `git push`. Launchpad clones the repository, builds the image, starts the new version next to the previous one
 and checks that it responds. Only then does it switch the traffic over, at `https://<name>.your-domain`. If something

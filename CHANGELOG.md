@@ -20,7 +20,7 @@ First numbered version. If you already had Launchpad installed, read [When updat
 - Managed databases report when their volume has been lost. The dashboard shows the date and offers to restore a
   backup. Before, they were recreated empty and the notice said nothing had been lost.
 - The daily backup is made anyway if the worker was stopped at its time.
-- The `MASTER_KEY` can be rotated with the production image ([how](docs/configuration.md#cambiar-la-master_key)).
+- The `MASTER_KEY` can be rotated with the production image ([how](docs/configuration.md#changing-the-master_key)).
 - The dashboard shows the version in the footer.
 - Health checks on Caddy, the API and the dashboard: `up -d --wait` waits for them to respond. The worker has none.
 - Guides for [configuration](docs/configuration.md), [usage](docs/usage.md), [updating](docs/update.md),
@@ -73,14 +73,14 @@ First numbered version. If you already had Launchpad installed, read [When updat
 - The output of an app's health check goes through the secret redactor, with its usual exceptions.
 - PostgreSQL errors stored or shown by the worker give the cause, without the query or its parameters.
 - One high-severity warning remains in a third-party library, CVE-2026-92543. It has no fix and its code is not in the
-  image: [why it is accepted](docs/security.md#vulnerabilidad-conocida-y-aceptada).
+  image: [why it is accepted](docs/security.md#known-and-accepted-vulnerability).
 
 ### When updating
 
 The steps are in [docs/update.md](docs/update.md). What changes:
 
 - **`.sql` files can no longer be imported.** When loading one, `psql` also obeys commands that launch programs, and
-  accents could get corrupted. How to convert it is in the [usage guide](docs/usage.md#importar-una-base-de-datos).
+  accents could get corrupted. How to convert it is in the [usage guide](docs/usage.md#import-a-database).
 - **The firewall script has a new rule.** If you installed it, copy it again and run it again.
 - **If you have a static site without a `Dockerfile` and with a `.dockerignore`, deploy it again.** Until then, the
   running version may still be publishing its repository's `.git` folder.
