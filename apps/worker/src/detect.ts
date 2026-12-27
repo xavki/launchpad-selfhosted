@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -33,12 +34,15 @@ const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
 
 async function readScripts(path: string): Promise<Record<string, unknown>> {
   const { size } = await lstat(path);
-  if (size > MAX_PACKAGE_JSON_BYTES) throw new DetectionError('package.json demasiado grande');
+  if (size > MAX_PACKAGE_JSON_BYTES)
+    throw new DetectionError(tr('package.json demasiado grande', 'package.json is too large'));
   let pkg: unknown;
   try {
     pkg = JSON.parse(await readFile(path, 'utf8'));
   } catch {
-    throw new DetectionError('package.json no es un JSON válido');
+    throw new DetectionError(
+      tr('package.json no es un JSON válido', 'package.json is not valid JSON'),
+    );
   }
   const scripts = (pkg as { scripts?: unknown } | null)?.scripts;
   return scripts && typeof scripts === 'object' ? (scripts as Record<string, unknown>) : {};
@@ -56,7 +60,10 @@ export async function detectProject(dir: string): Promise<Detection> {
     const hasStart = typeof scripts.start === 'string';
     if (!hasBuild && !hasStart) {
       throw new DetectionError(
-        'package.json no tiene script "start" (servidor) ni "build" (sitio estático en dist/)',
+        tr(
+          'package.json no tiene script "start" (servidor) ni "build" (sitio estático en dist/)',
+          'package.json has no "start" script (server) or "build" script (static site in dist/)',
+        ),
       );
     }
     // El gestor de paquetes sale del lockfile.
@@ -77,11 +84,17 @@ export async function detectProject(dir: string): Promise<Detection> {
 
   if ((await has('requirements.txt')) || (await has('pyproject.toml'))) {
     throw new DetectionError(
-      'Proyecto Python detectado: todavía no está soportado. Añade un Dockerfile al repo.',
+      tr(
+        'Proyecto Python detectado: todavía no está soportado. Añade un Dockerfile al repo.',
+        'Python project detected: not supported yet. Add a Dockerfile to the repo.',
+      ),
     );
   }
 
   throw new DetectionError(
-    'No se reconoce el tipo de proyecto: se busca Dockerfile, package.json o index.html en la raíz',
+    tr(
+      'No se reconoce el tipo de proyecto: se busca Dockerfile, package.json o index.html en la raíz',
+      'Unrecognised project type: looking for a Dockerfile, package.json or index.html at the root',
+    ),
   );
 }

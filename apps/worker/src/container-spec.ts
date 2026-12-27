@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import type { HealthCheckKind, SecretValue } from '@launchpad/shared';
 import { appContainerName, ownedLabels, releaseContainerName } from './docker-resources';
@@ -165,28 +166,38 @@ export class UnsafeSpecError extends Error {}
 export function assertSafeSpec(spec: Docker.ContainerCreateOptions): void {
   const host = (spec.HostConfig ?? {}) as Docker.HostConfig & Record<string, unknown>;
   const problems: string[] = [];
-  if (host.Privileged) problems.push('contenedor privilegiado');
+  if (host.Privileged) problems.push(tr('contenedor privilegiado', 'privileged container'));
   if ((host.Binds?.length ?? 0) > 0) problems.push('bind mounts');
   if ((host.Mounts?.length ?? 0) > 0) problems.push('montajes');
-  if ((host.VolumesFrom?.length ?? 0) > 0) problems.push('volúmenes de otro contenedor');
-  if ((host.Devices?.length ?? 0) > 0) problems.push('dispositivos del host');
-  if ((host.DeviceRequests?.length ?? 0) > 0) problems.push('dispositivos (GPU)');
-  if ((host.DeviceCgroupRules?.length ?? 0) > 0) problems.push('reglas de dispositivos');
-  if ((host.CapAdd?.length ?? 0) > 0) problems.push('capacidades añadidas');
-  if (!host.CapDrop?.includes('ALL')) problems.push('falta CapDrop ALL');
+  if ((host.VolumesFrom?.length ?? 0) > 0)
+    problems.push(tr('volúmenes de otro contenedor', 'volumes from another container'));
+  if ((host.Devices?.length ?? 0) > 0) problems.push(tr('dispositivos del host', 'host devices'));
+  if ((host.DeviceRequests?.length ?? 0) > 0)
+    problems.push(tr('dispositivos (GPU)', 'devices (GPU)'));
+  if ((host.DeviceCgroupRules?.length ?? 0) > 0)
+    problems.push(tr('reglas de dispositivos', 'device rules'));
+  if ((host.CapAdd?.length ?? 0) > 0)
+    problems.push(tr('capacidades añadidas', 'added capabilities'));
+  if (!host.CapDrop?.includes('ALL'))
+    problems.push(tr('falta CapDrop ALL', 'CapDrop ALL is missing'));
   if (!host.SecurityOpt?.includes('no-new-privileges:true'))
-    problems.push('falta no-new-privileges');
+    problems.push(tr('falta no-new-privileges', 'no-new-privileges is missing'));
   if (host.SecurityOpt?.some((opt: string) => opt.includes('unconfined')))
-    problems.push('perfil unconfined');
+    problems.push(tr('perfil unconfined', 'unconfined profile'));
   if (Object.keys(host.PortBindings ?? {}).length > 0 || host.PublishAllPorts) {
-    problems.push('puertos publicados');
+    problems.push(tr('puertos publicados', 'published ports'));
   }
   const networkMode = host.NetworkMode ?? '';
   if (
     ['host', 'none', 'default', 'bridge', ''].includes(networkMode) ||
     networkMode.startsWith('container:')
   ) {
-    problems.push(`modo de red no permitido (${networkMode || 'vacío'})`);
+    problems.push(
+      tr(
+        `modo de red no permitido (${networkMode || 'vacío'})`,
+        `network mode not allowed (${networkMode || 'empty'})`,
+      ),
+    );
   }
   for (const mode of FORBIDDEN_NAMESPACE_MODES) {
     const value = host[mode];
@@ -199,14 +210,21 @@ export function assertSafeSpec(spec: Docker.ContainerCreateOptions): void {
   const envNames = (spec.Env ?? []).map((entry) =>
     entry.slice(0, entry.indexOf('=')).toUpperCase(),
   );
-  if (envNames.filter((name) => name === 'PORT').length > 1) problems.push('PORT duplicado');
+  if (envNames.filter((name) => name === 'PORT').length > 1)
+    problems.push(tr('PORT duplicado', 'duplicate PORT'));
   if (!host.Memory || !host.NanoCpus || !host.PidsLimit)
-    problems.push('faltan límites de recursos');
+    problems.push(tr('faltan límites de recursos', 'resource limits are missing'));
   // El socket de Docker (o cualquier ruta del host) no puede llegar al contenedor por ninguna vía.
   const volumes = Object.keys((spec as { Volumes?: Record<string, unknown> }).Volumes ?? {});
-  if (volumes.some((path) => path.includes('docker.sock'))) problems.push('socket de Docker');
+  if (volumes.some((path) => path.includes('docker.sock')))
+    problems.push(tr('socket de Docker', 'Docker socket'));
   if (problems.length > 0) {
-    throw new UnsafeSpecError(`Especificación de contenedor insegura: ${problems.join(', ')}`);
+    throw new UnsafeSpecError(
+      tr(
+        `Especificación de contenedor insegura: ${problems.join(', ')}`,
+        `Unsafe container specification: ${problems.join(', ')}`,
+      ),
+    );
   }
 }
 

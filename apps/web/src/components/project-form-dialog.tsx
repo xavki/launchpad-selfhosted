@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState, type FormEvent } from 'react';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
@@ -45,62 +46,87 @@ interface FieldDef<T extends FieldName> {
 }
 
 const FIELDS: FieldDef<BasicField>[] = [
-  { name: 'name', label: 'Nombre', placeholder: 'mi-app', hint: 'Minúsculas, números y guiones' },
+  {
+    name: 'name',
+    label: tr('Nombre', 'Name'),
+    placeholder: 'mi-app',
+    hint: tr('Minúsculas, números y guiones', 'Lowercase letters, numbers and hyphens'),
+  },
   {
     name: 'repoUrl',
-    label: 'Repositorio de GitHub',
+    label: tr('Repositorio de GitHub', 'GitHub repository'),
     placeholder: 'https://github.com/usuario/repo',
   },
-  { name: 'branch', label: 'Rama', placeholder: 'main' },
-  { name: 'subdomain', label: 'Subdominio', placeholder: 'mi-app' },
+  { name: 'branch', label: tr('Rama', 'Branch'), placeholder: 'main' },
+  { name: 'subdomain', label: tr('Subdominio', 'Subdomain'), placeholder: 'mi-app' },
   {
     name: 'port',
-    label: 'Puerto interno',
+    label: tr('Puerto interno', 'Internal port'),
     placeholder: '3000',
-    hint: 'Puerto en el que escucha tu app (un cambio se aplica en el siguiente deploy)',
+    hint: tr(
+      'Puerto en el que escucha tu app (un cambio se aplica en el siguiente deploy)',
+      'Port your app listens on (a change is applied on the next deploy)',
+    ),
   },
   {
     name: 'healthcheckPath',
-    label: 'Ruta del healthcheck',
+    label: tr('Ruta del healthcheck', 'Healthcheck path'),
     placeholder: '/',
-    hint: 'Debe responder 2xx/3xx antes de recibir tráfico (apps sin Dockerfile propio)',
+    hint: tr(
+      'Debe responder 2xx/3xx antes de recibir tráfico (apps sin Dockerfile propio)',
+      'It must answer 2xx/3xx before receiving traffic (apps without their own Dockerfile)',
+    ),
   },
 ];
 
 const ADVANCED_FIELDS: FieldDef<Exclude<AdvancedField, 'releaseCommand' | 'deployStrategy'>>[] = [
   {
     name: 'buildTarget',
-    label: 'Etapa del Dockerfile (build target)',
+    label: tr('Etapa del Dockerfile (build target)', 'Dockerfile stage (build target)'),
     placeholder: 'web',
-    hint: 'Solo con Dockerfile propio multi-stage. Vacío = la última etapa. Se aplica en el siguiente deploy.',
+    hint: tr(
+      'Solo con Dockerfile propio multi-stage. Vacío = la última etapa. Se aplica en el siguiente deploy.',
+      'Only with your own multi-stage Dockerfile. Empty = the last stage. Applied on the next deploy.',
+    ),
   },
   {
     name: 'releaseTarget',
-    label: 'Etapa de la imagen de release',
+    label: tr('Etapa de la imagen de release', 'Release image stage'),
     placeholder: 'migrate',
-    hint: 'Se construye del mismo commit. Vacío = el release usa la imagen de la app.',
+    hint: tr(
+      'Se construye del mismo commit. Vacío = el release usa la imagen de la app.',
+      'Built from the same commit. Empty = the release uses the app image.',
+    ),
   },
   {
     name: 'releaseTimeoutSeconds',
-    label: 'Timeout del release (s)',
+    label: tr('Timeout del release (s)', 'Release timeout (s)'),
     placeholder: String(RELEASE_TIMEOUT_DEFAULT),
   },
   {
     name: 'cpus',
     label: 'CPU',
-    placeholder: 'por defecto',
-    hint: 'Entre 0,1 y 4 (y el tope del servidor). Vacío = el valor por defecto.',
+    placeholder: tr('por defecto', 'default'),
+    hint: tr(
+      'Entre 0,1 y 4 (y el tope del servidor). Vacío = el valor por defecto.',
+      "Between 0.1 and 4 (and the server's cap). Empty = the default value.",
+    ),
   },
   {
     name: 'memoryMb',
-    label: 'RAM (MB)',
-    placeholder: 'por defecto',
-    hint: 'Entre 64 y 8192 (y el tope del servidor). Vacío = el valor por defecto.',
+    label: tr('RAM (MB)', 'RAM (MB)'),
+    placeholder: tr('por defecto', 'default'),
+    hint: tr(
+      'Entre 64 y 8192 (y el tope del servidor). Vacío = el valor por defecto.',
+      "Between 64 and 8192 (and the server's cap). Empty = the default value.",
+    ),
   },
 ];
 
-const RELEASE_COMMAND_HINT =
-  'Un argumento por línea, sin shell (sustituye al CMD de la imagen y respeta su ENTRYPOINT). Vacío con etapa de release = su CMD. Se ejecuta antes de arrancar la versión nueva; si falla, se mantiene la anterior. Ni el rollback ni «Aplicar» lo ejecutan.';
+const RELEASE_COMMAND_HINT = tr(
+  'Un argumento por línea, sin shell (sustituye al CMD de la imagen y respeta su ENTRYPOINT). Vacío con etapa de release = su CMD. Se ejecuta antes de arrancar la versión nueva; si falla, se mantiene la anterior. Ni el rollback ni «Aplicar» lo ejecutan.',
+  'One argument per line, no shell (replaces the image CMD and respects its ENTRYPOINT). Empty with a release stage = its CMD. It runs before the new version starts; if it fails, the previous one is kept. Neither rollback nor «Apply» runs it.',
+);
 
 const ADVANCED_NAMES: FieldName[] = [
   ...ADVANCED_FIELDS.map((field) => field.name),
@@ -239,9 +265,14 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
   return (
     <form ref={form} onSubmit={onSubmit} noValidate className="space-y-4">
       <DialogHeader>
-        <DialogTitle>{project ? `Editar ${project.name}` : 'Nuevo proyecto'}</DialogTitle>
+        <DialogTitle>
+          {project ? `Editar ${project.name}` : tr('Nuevo proyecto', 'New project')}
+        </DialogTitle>
         <DialogDescription>
-          El tipo de proyecto se detectará automáticamente al construirlo.
+          {tr(
+            'El tipo de proyecto se detectará automáticamente al construirlo.',
+            'The project type is detected automatically when it is built.',
+          )}
         </DialogDescription>
       </DialogHeader>
 
@@ -252,7 +283,10 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
           // Al guardar, el proyecto pasa a la dirección nueva en el momento.
           hint={
             field.name === 'subdomain' && project
-              ? 'Si lo cambias, la dirección anterior deja de funcionar al guardar'
+              ? tr(
+                  'Si lo cambias, la dirección anterior deja de funcionar al guardar',
+                  'If you change it, the old address stops working when you save',
+                )
               : field.hint
           }
           type={field.name === 'port' ? 'number' : 'text'}
@@ -268,7 +302,10 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
         onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
       >
         <summary className="cursor-pointer text-sm font-medium">
-          Avanzado: apps completas (Dockerfile multi-stage, migraciones, límites)
+          {tr(
+            'Avanzado: apps completas (Dockerfile multi-stage, migraciones, límites)',
+            'Advanced: full apps (multi-stage Dockerfile, migrations, limits)',
+          )}
         </summary>
         <div className="space-y-4 pt-3">
           {ADVANCED_FIELDS.slice(0, 2).map((field) => (
@@ -282,7 +319,7 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
           ))}
 
           <div className="space-y-1.5">
-            <Label htmlFor="releaseCommand">Release command</Label>
+            <Label htmlFor="releaseCommand">{tr('Release command', 'Release command')}</Label>
             <textarea
               id="releaseCommand"
               rows={3}
@@ -315,7 +352,9 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
           ))}
 
           <div className="space-y-1.5">
-            <Label htmlFor="deployStrategy">Estrategia de cambio de versión</Label>
+            <Label htmlFor="deployStrategy">
+              {tr('Estrategia de cambio de versión', 'Version switch strategy')}
+            </Label>
             <select
               id="deployStrategy"
               className={cn(CONTROL_CLASS, 'h-9')}
@@ -331,8 +370,14 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
             </select>
             <p id="deployStrategy-help" className="text-muted-foreground text-xs">
               {strategy === 'zero-downtime'
-                ? 'Sin corte: las dos versiones conviven unos segundos contra la misma BD, así que las migraciones deben ser compatibles con la versión anterior (primero añadir, quitar en un deploy posterior).'
-                : 'Corte breve: la versión anterior se para antes del release y del arranque de la nueva. Si algo falla antes del cambio de ruta, vuelve a arrancar.'}
+                ? tr(
+                    'Sin corte: las dos versiones conviven unos segundos contra la misma BD, así que las migraciones deben ser compatibles con la versión anterior (primero añadir, quitar en un deploy posterior).',
+                    'No downtime: both versions run side by side for a few seconds against the same database, so migrations must be compatible with the previous version (add first, remove in a later deploy).',
+                  )
+                : tr(
+                    'Corte breve: la versión anterior se para antes del release y del arranque de la nueva. Si algo falla antes del cambio de ruta, vuelve a arrancar.',
+                    'Short downtime: the previous version is stopped before the release and before the new one starts. If something fails before the route changes, it is started again.',
+                  )}
             </p>
           </div>
         </div>
@@ -342,11 +387,11 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone} disabled={save.isPending}>
-          Cancelar
+          {tr('Cancelar', 'Cancel')}
         </Button>
         <Button type="submit" disabled={save.isPending}>
           {save.isPending && <Loader2 className="animate-spin" />}
-          {project ? 'Guardar cambios' : 'Crear proyecto'}
+          {project ? tr('Guardar cambios', 'Save changes') : tr('Crear proyecto', 'Create project')}
         </Button>
       </DialogFooter>
     </form>

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 
 // Variables de entorno por proyecto (Fase 5). Dos ámbitos:
@@ -53,21 +54,36 @@ export const RESERVED_BUILD_ENV_PREFIXES = ['DOCKER_', 'BUILDKIT_', 'BUILDX_'] a
 // Motivo por el que un nombre no se admite en ese ámbito, o null si es válido.
 export function envVarNameIssue(name: string, scope: EnvVarScope): string | null {
   if (!ENV_VAR_NAME_REGEX.test(name)) {
-    return 'Solo letras, números y _ (máx. 128), sin empezar por número';
+    return tr(
+      'Solo letras, números y _ (máx. 128), sin empezar por número',
+      'Only letters, numbers and _ (max. 128), not starting with a number',
+    );
   }
   const upper = name.toUpperCase();
   if ((RESERVED_ENV_NAMES as readonly string[]).includes(upper)) {
-    return `${name} está reservada (la gestiona Launchpad o Docker)`;
+    return tr(
+      `${name} está reservada (la gestiona Launchpad o Docker)`,
+      `${name} is reserved (managed by Launchpad or Docker)`,
+    );
   }
   if (RESERVED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
-    return `Los prefijos ${RESERVED_ENV_PREFIXES.join(', ')} están reservados`;
+    return tr(
+      `Los prefijos ${RESERVED_ENV_PREFIXES.join(', ')} están reservados`,
+      `The ${RESERVED_ENV_PREFIXES.join(', ')} prefixes are reserved`,
+    );
   }
   if (scope === 'build') {
     if ((RESERVED_BUILD_ENV_NAMES as readonly string[]).includes(upper)) {
-      return `${name} no se puede usar como variable de build`;
+      return tr(
+        `${name} no se puede usar como variable de build`,
+        `${name} cannot be used as a build variable`,
+      );
     }
     if (RESERVED_BUILD_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
-      return `Los prefijos ${RESERVED_BUILD_ENV_PREFIXES.join(', ')} no se pueden usar en build`;
+      return tr(
+        `Los prefijos ${RESERVED_BUILD_ENV_PREFIXES.join(', ')} no se pueden usar en build`,
+        `The ${RESERVED_BUILD_ENV_PREFIXES.join(', ')} prefixes cannot be used at build time`,
+      );
     }
   }
   return null;
@@ -87,9 +103,15 @@ export function suggestedScope(name: string): EnvVarScope {
   return isPublicEnvName(name) ? 'build' : 'runtime';
 }
 
-export const BUILD_VISIBILITY_WARNING =
-  'Las variables de build son públicas: pueden quedar visibles en `docker history` de la imagen y, si ' +
-  'el código las usa, dentro del bundle que se sirve al navegador. No pongas secretos aquí.';
+export const buildVisibilityWarning = (): string =>
+  tr(
+    'Las variables de build son públicas: pueden quedar visibles en `docker history` de la imagen y, si ',
+    "Build variables are public: they may stay visible in the image's `docker history` and, if ",
+  ) +
+  tr(
+    'el código las usa, dentro del bundle que se sirve al navegador. No pongas secretos aquí.',
+    'the code uses them, inside the bundle served to the browser. Do not put secrets here.',
+  );
 
 // Avisos (no bloquean): posibles secretos marcados como build, valores que no se pueden ocultar...
 // `strong` = el panel pide confirmación explícita antes de guardar.
@@ -110,13 +132,19 @@ export function envVarWarnings(
   if (scope === 'build' && SECRET_NAME_REGEX.test(upper)) {
     warnings.push({
       code: 'BUILD_SECRET_NAME',
-      message: `${name} parece un secreto. ${BUILD_VISIBILITY_WARNING}`,
+      message: tr(
+        `${name} parece un secreto. ${buildVisibilityWarning()}`,
+        `${name} looks like a secret. ${buildVisibilityWarning()}`,
+      ),
       strong: true,
     });
   } else if (scope === 'build' && !isPublicEnvName(name)) {
     warnings.push({
       code: 'BUILD_NOT_PUBLIC_PREFIX',
-      message: `${name} no lleva un prefijo público (${PUBLIC_ENV_PREFIXES.join(', ')}). ${BUILD_VISIBILITY_WARNING}`,
+      message: tr(
+        `${name} no lleva un prefijo público (${PUBLIC_ENV_PREFIXES.join(', ')}). ${buildVisibilityWarning()}`,
+        `${name} does not have a public prefix (${PUBLIC_ENV_PREFIXES.join(', ')}). ${buildVisibilityWarning()}`,
+      ),
       strong: true,
     });
   }
@@ -128,14 +156,20 @@ export function envVarWarnings(
   ) {
     warnings.push({
       code: 'SHORT_VALUE',
-      message: `Los valores de menos de ${MIN_MASKED_LENGTH} caracteres no se ocultan en los logs`,
+      message: tr(
+        `Los valores de menos de ${MIN_MASKED_LENGTH} caracteres no se ocultan en los logs`,
+        `Values shorter than ${MIN_MASKED_LENGTH} characters are not hidden in the logs`,
+      ),
       strong: false,
     });
   }
   if (upper === 'NODE_ENV') {
     warnings.push({
       code: 'NODE_ENV',
-      message: 'Las imágenes generadas ya usan NODE_ENV=production; cambiarlo afecta a la app',
+      message: tr(
+        'Las imágenes generadas ya usan NODE_ENV=production; cambiarlo afecta a la app',
+        'Generated images already use NODE_ENV=production; changing it affects the app',
+      ),
       strong: false,
     });
   }
@@ -146,16 +180,23 @@ export function utf8Bytes(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
-export const envVarNameSchema = z.string().regex(ENV_VAR_NAME_REGEX, 'Nombre de variable inválido');
+export const envVarNameSchema = z.string().regex(ENV_VAR_NAME_REGEX, {
+  error: () => tr('Nombre de variable inválido', 'Invalid variable name'),
+});
 
 // Valor: texto sin bytes NUL (no caben en un entorno de proceso) y con tope de tamaño.
 export const envVarValueSchema = z
   .string()
-  .refine((value) => !value.includes('\0'), 'El valor no puede contener bytes NUL')
-  .refine(
-    (value) => utf8Bytes(value) <= ENV_VAR_LIMITS.valueBytes,
-    `Máximo ${ENV_VAR_LIMITS.valueBytes / 1024} KB por valor`,
-  );
+  .refine((value) => !value.includes('\0'), {
+    error: () => tr('El valor no puede contener bytes NUL', 'The value cannot contain NUL bytes'),
+  })
+  .refine((value) => utf8Bytes(value) <= ENV_VAR_LIMITS.valueBytes, {
+    error: () =>
+      tr(
+        `Máximo ${ENV_VAR_LIMITS.valueBytes / 1024} KB por valor`,
+        `Maximum ${ENV_VAR_LIMITS.valueBytes / 1024} KB per value`,
+      ),
+  });
 
 // PUT /projects/:id/env/:name. Sin `value` solo se cambia el ámbito de una variable existente.
 export const upsertEnvVarSchema = z.strictObject({
@@ -167,12 +208,13 @@ export type UpsertEnvVarInput = z.input<typeof upsertEnvVarSchema>;
 // POST /projects/:id/env/import. `dryRun` = solo vista previa. `scopes` = ámbito elegido por nombre
 // (si falta, el propuesto).
 export const importEnvSchema = z.strictObject({
-  content: z
-    .string()
-    .refine(
-      (value) => utf8Bytes(value) <= ENV_VAR_LIMITS.importBytes,
-      `Máximo ${ENV_VAR_LIMITS.importBytes / 1024} KB`,
-    ),
+  content: z.string().refine((value) => utf8Bytes(value) <= ENV_VAR_LIMITS.importBytes, {
+    error: () =>
+      tr(
+        `Máximo ${ENV_VAR_LIMITS.importBytes / 1024} KB`,
+        `Maximum ${ENV_VAR_LIMITS.importBytes / 1024} KB`,
+      ),
+  }),
   dryRun: z.boolean().default(true),
   scopes: z.record(envVarNameSchema, z.enum(ENV_VAR_SCOPES)).default({}),
 });
@@ -256,12 +298,18 @@ export function parseDotenv(content: string): DotenvResult {
     const body = line.startsWith('export ') ? line.slice('export '.length).trimStart() : line;
     const eq = body.indexOf('=');
     if (eq === -1) {
-      errors.push({ line: lineNumber, message: 'Falta "=" (formato NOMBRE=valor)' });
+      errors.push({
+        line: lineNumber,
+        message: tr('Falta "=" (formato NOMBRE=valor)', 'Missing "=" (format NAME=value)'),
+      });
       continue;
     }
     const name = body.slice(0, eq).trim();
     if (!ENV_VAR_NAME_REGEX.test(name)) {
-      errors.push({ line: lineNumber, message: 'Nombre de variable inválido' });
+      errors.push({
+        line: lineNumber,
+        message: tr('Nombre de variable inválido', 'Invalid variable name'),
+      });
       continue;
     }
     const rest = body.slice(eq + 1).trimStart();
@@ -270,7 +318,10 @@ export function parseDotenv(content: string): DotenvResult {
     if (rest.startsWith("'")) {
       const end = rest.indexOf("'", 1);
       if (end === -1) {
-        errors.push({ line: lineNumber, message: 'Falta la comilla simple de cierre' });
+        errors.push({
+          line: lineNumber,
+          message: tr('Falta la comilla simple de cierre', 'Missing closing single quote'),
+        });
         continue;
       }
       value = rest.slice(1, end);
@@ -302,7 +353,10 @@ export function parseDotenv(content: string): DotenvResult {
         j = 0;
       }
       if (!closed) {
-        errors.push({ line: lineNumber, message: 'Falta la comilla doble de cierre' });
+        errors.push({
+          line: lineNumber,
+          message: tr('Falta la comilla doble de cierre', 'Missing closing double quote'),
+        });
         continue;
       }
       value = out;
@@ -313,7 +367,10 @@ export function parseDotenv(content: string): DotenvResult {
     }
 
     if (value.includes('\0')) {
-      errors.push({ line: lineNumber, message: 'El valor contiene bytes NUL' });
+      errors.push({
+        line: lineNumber,
+        message: tr('El valor contiene bytes NUL', 'The value contains NUL bytes'),
+      });
       continue;
     }
     if (byName.has(name)) {

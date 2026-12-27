@@ -21,7 +21,7 @@ it.each(['create-admin', 'rotate-keys'])(
   '%s arranca desde el build: sin entorno dice qué variable falta',
   async (script) => {
     const run = promisify(execFile)(process.execPath, [`${OUT_DIR}/scripts/${script}.mjs`], {
-      env: { PATH: process.env.PATH },
+      env: { PATH: process.env.PATH, LAUNCHPAD_LANG: 'es' },
     });
     await expect(run).rejects.toMatchObject({
       code: 1,

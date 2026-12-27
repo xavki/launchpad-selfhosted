@@ -5,6 +5,7 @@
 //
 // La contraseña nunca se acepta como argumento (quedaría en el historial del shell y en `ps`).
 // Para automatizar se puede pasar por la variable de entorno ADMIN_PASSWORD.
+import { tr } from '@launchpad/shared';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { eq } from 'drizzle-orm';
@@ -24,7 +25,12 @@ async function ask(question: string): Promise<string> {
 // Lee la contraseña sin mostrarla en pantalla (modo raw del terminal).
 function askHidden(question: string): Promise<string> {
   if (!stdin.isTTY) {
-    throw new Error('No hay terminal interactiva: usa la variable de entorno ADMIN_PASSWORD');
+    throw new Error(
+      tr(
+        'No hay terminal interactiva: usa la variable de entorno ADMIN_PASSWORD',
+        'No interactive terminal: use the ADMIN_PASSWORD environment variable',
+      ),
+    );
   }
   return new Promise((resolve) => {
     stdout.write(question);
@@ -53,15 +59,16 @@ function askHidden(question: string): Promise<string> {
 
 async function readPassword(): Promise<string> {
   if (process.env.ADMIN_PASSWORD) return process.env.ADMIN_PASSWORD;
-  const password = await askHidden('Contraseña: ');
-  const repeated = await askHidden('Repite la contraseña: ');
-  if (password !== repeated) throw new Error('Las contraseñas no coinciden');
+  const password = await askHidden(tr('Contraseña: ', 'Password: '));
+  const repeated = await askHidden(tr('Repite la contraseña: ', 'Repeat the password: '));
+  if (password !== repeated)
+    throw new Error(tr('Las contraseñas no coinciden', 'The passwords do not match'));
   return password;
 }
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('Falta DATABASE_URL');
+  if (!databaseUrl) throw new Error(tr('Falta DATABASE_URL', 'DATABASE_URL is missing'));
   const reset = process.argv.includes('--reset');
 
   const { db, close } = createDb(databaseUrl);
@@ -69,19 +76,38 @@ async function main() {
     const [existing] = await db.select().from(adminUser).limit(1);
     if (existing && !reset) {
       throw new Error(
-        `Ya existe el administrador "${existing.username}". Usa --reset para cambiar su contraseña.`,
+        tr(
+          `Ya existe el administrador "${existing.username}". Usa --reset para cambiar su contraseña.`,
+          `The administrator "${existing.username}" already exists. Use --reset to change the password.`,
+        ),
       );
     }
-    if (!existing && reset) throw new Error('No hay administrador que resetear');
+    if (!existing && reset)
+      throw new Error(
+        tr('No hay administrador que resetear', 'There is no administrator to reset'),
+      );
 
-    const username = existing?.username ?? process.env.ADMIN_USERNAME ?? (await ask('Usuario: '));
+    const username =
+      existing?.username ??
+      process.env.ADMIN_USERNAME ??
+      (await ask(tr('Usuario: ', 'Username: ')));
     if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) {
-      throw new Error('Usuario inválido: 3-64 caracteres (letras, números, ".", "_" o "-")');
+      throw new Error(
+        tr(
+          'Usuario inválido: 3-64 caracteres (letras, números, ".", "_" o "-")',
+          'Invalid username: 3-64 characters (letters, numbers, ".", "_" or "-")',
+        ),
+      );
     }
 
     const password = await readPassword();
     if (password.length < ADMIN_PASSWORD_MIN_LENGTH) {
-      throw new Error(`La contraseña debe tener al menos ${ADMIN_PASSWORD_MIN_LENGTH} caracteres`);
+      throw new Error(
+        tr(
+          `La contraseña debe tener al menos ${ADMIN_PASSWORD_MIN_LENGTH} caracteres`,
+          `The password must be at least ${ADMIN_PASSWORD_MIN_LENGTH} characters long`,
+        ),
+      );
     }
     const passwordHash = await hashPassword(password);
 

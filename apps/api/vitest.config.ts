@@ -7,6 +7,8 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 export default defineConfig({
   test: {
+    // Las pruebas comprueban los mensajes en español.
+    env: { LAUNCHPAD_LANG: 'es' },
     globalSetup: ['./test/global-setup.ts'],
     // Todos los ficheros comparten la misma BD de tests: se ejecutan en serie para no pisarse.
     fileParallelism: false,

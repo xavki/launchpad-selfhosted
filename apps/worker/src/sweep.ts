@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Job, Queue } from 'bullmq';
@@ -48,14 +49,17 @@ export async function sweepDeployments({
     .update(deployment)
     .set({
       status: 'failed',
-      error: 'El worker se detuvo durante el build',
+      error: tr('El worker se detuvo durante el build', 'The worker stopped during the build'),
       finishedAt: new Date(),
     })
     .where(eq(deployment.status, 'building'))
     .returning({ id: deployment.id, projectId: deployment.projectId });
   for (const row of interrupted) {
     await closeInterruptedStream(db, redis, row.id);
-    await alert(row, 'El worker se detuvo durante el build');
+    await alert(
+      row,
+      tr('El worker se detuvo durante el build', 'The worker stopped during the build'),
+    );
   }
 
   // En cola, pero sin un job que lo vaya a ejecutar: o no existe (se vació Redis) o ya terminó sin poder
@@ -74,7 +78,7 @@ export async function sweepDeployments({
     if (waitingForDb?.has(row.id)) continue;
     const state = await (await queue.getJob(row.id))?.getState();
     if (state && state !== 'failed' && state !== 'completed' && state !== 'unknown') continue;
-    const error = 'El job se perdió antes de empezar';
+    const error = tr('El job se perdió antes de empezar', 'The job was lost before it started');
     await db
       .update(deployment)
       .set({ status: 'failed', error, finishedAt: new Date() })
@@ -124,7 +128,9 @@ async function closeInterruptedStream(db: Db, redis: Redis, id: string): Promise
   const lines = entries
     .map(([, fields]) => logEntryFromFields(fields))
     .flatMap((entry) => (entry?.type === 'line' ? [entry.line] : []));
-  lines.push('==> El worker se detuvo durante el build');
+  lines.push(
+    tr('==> El worker se detuvo durante el build', '==> The worker stopped during the build'),
+  );
   await db
     .update(deployment)
     .set({ log: lines.join('\n') })

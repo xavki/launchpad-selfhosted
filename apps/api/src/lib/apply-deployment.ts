@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { deployment, type Db, type DeploymentRow } from '@launchpad/db';
 import { HttpError, uniqueViolationConstraint } from './errors';
@@ -44,7 +45,10 @@ export async function createApplyDeployment(
         throw new HttpError(
           409,
           'DEPLOY_IN_PROGRESS',
-          'Ya hay un deploy en curso para este proyecto',
+          tr(
+            'Ya hay un deploy en curso para este proyecto',
+            'There is already a deploy in progress for this project',
+          ),
         );
       }
       throw error;

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 
 // Etapas de un Dockerfile multi-stage (Fase 9). Un proyecto puede elegir cuál construir
@@ -11,10 +12,13 @@ export const STAGE_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const stageNameSchema = z
   .string()
   .trim()
-  .regex(
-    STAGE_NAME_REGEX,
-    'Etapa inválida: letras, números, ".", "_" o "-" (1-64), sin "-" al inicio',
-  );
+  .regex(STAGE_NAME_REGEX, {
+    error: () =>
+      tr(
+        'Etapa inválida: letras, números, ".", "_" o "-" (1-64), sin "-" al inicio',
+        'Invalid stage: letters, numbers, ".", "_" or "-" (1-64), not starting with "-"',
+      ),
+  });
 
 // Nombres de las etapas (`FROM <imagen> AS <nombre>`) en el orden del fichero. Tiene en cuenta comentarios,
 // líneas partidas con "\" y opciones como --platform. Las etapas sin nombre no aparecen (no se pueden

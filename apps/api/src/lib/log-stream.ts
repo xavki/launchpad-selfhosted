@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { ServerResponse } from 'node:http';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -37,7 +38,9 @@ const DEFAULTS: LogStreamOptions = { heartbeatMs: 15_000, maxConcurrent: 20 };
 // Last-Event-ID: un id de Redis Stream ("1700000000000-0") o una línea del log guardado ("db-42").
 const lastEventIdSchema = z
   .string()
-  .regex(/^(\d{1,20}-\d{1,20}|db-\d{1,9})$/, 'Last-Event-ID inválido')
+  .regex(/^(\d{1,20}-\d{1,20}|db-\d{1,9})$/, {
+    error: () => tr('Last-Event-ID inválido', 'Invalid Last-Event-ID'),
+  })
   .optional();
 
 const READ_BATCH = 500;
@@ -103,9 +106,14 @@ export function createLogStreamer(app: FastifyInstance, overrides: Partial<LogSt
     // respuesta: después ya no se puede responder con un 4xx.
     const lastEventId = parseOrThrow(lastEventIdSchema, request.headers['last-event-id']);
     const initial = await loadDeployment(app, id);
-    if (!initial) throw new HttpError(404, 'NOT_FOUND', 'Deploy no encontrado');
+    if (!initial)
+      throw new HttpError(404, 'NOT_FOUND', tr('Deploy no encontrado', 'Deploy not found'));
     if (openStreams.size >= options.maxConcurrent) {
-      throw new HttpError(429, 'TOO_MANY_STREAMS', 'Demasiados visores de logs abiertos');
+      throw new HttpError(
+        429,
+        'TOO_MANY_STREAMS',
+        tr('Demasiados visores de logs abiertos', 'Too many log viewers open'),
+      );
     }
 
     // A partir de aquí escribimos directamente en la respuesta HTTP de Node.
@@ -191,7 +199,8 @@ export function createLogStreamer(app: FastifyInstance, overrides: Partial<LogSt
       }
     } catch (error) {
       // Al desconectarse el cliente, el XREAD pendiente se rechaza: es el final normal, no un error.
-      if (!closed) request.log.error(error, 'error en el stream de logs');
+      if (!closed)
+        request.log.error(error, tr('error en el stream de logs', 'error in the log stream'));
     } finally {
       openStreams.delete(close);
       close();

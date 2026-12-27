@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 import { portSchema, RESERVED_SUBDOMAINS, SLUG_REGEX } from './project';
 
@@ -26,15 +27,27 @@ export function caddyIpInSubnet(subnet: string): string {
 export const externalSubdomainSchema = z
   .string()
   .trim()
-  .regex(SLUG_REGEX, 'Subdominio inválido: minúsculas, números y guiones (1-63)')
+  .regex(SLUG_REGEX, {
+    error: () =>
+      tr(
+        'Subdominio inválido: minúsculas, números y guiones (1-63)',
+        'Invalid subdomain: lowercase letters, numbers and hyphens (1-63)',
+      ),
+  })
   .refine((value) => !(RESERVED_SUBDOMAINS as readonly string[]).includes(value), {
-    message: 'Ese subdominio es de la plataforma',
+    error: () => tr('Ese subdominio es de la plataforma', 'That subdomain belongs to the platform'),
   });
 
 export const externalNetworkSlugSchema = z
   .string()
   .trim()
-  .regex(EXTERNAL_NETWORK_SLUG_REGEX, 'Red inválida: minúsculas, números y guiones (1-40)');
+  .regex(EXTERNAL_NETWORK_SLUG_REGEX, {
+    error: () =>
+      tr(
+        'Red inválida: minúsculas, números y guiones (1-40)',
+        'Invalid network: lowercase letters, numbers and hyphens (1-40)',
+      ),
+  });
 
 // Nombres que Caddy resolvería hacia Launchpad (está en lp-control y en las redes de los proyectos): una
 // ruta pública nunca puede apuntar a ellos. El worker comprueba además, al aplicarla, que el destino está
@@ -45,13 +58,20 @@ export const UPSTREAM_HOST_REGEX = /^[a-z0-9](?:[a-z0-9_.-]{0,126}[a-z0-9])?$/;
 
 export function upstreamHostIssue(value: string): string | null {
   if (!UPSTREAM_HOST_REGEX.test(value))
-    return 'Nombre de contenedor inválido: minúsculas, números, ".", "_" y "-"';
+    return tr(
+      'Nombre de contenedor inválido: minúsculas, números, ".", "_" y "-"',
+      'Invalid container name: lowercase letters, numbers, ".", "_" and "-"',
+    );
   // Sin IPs literales: el destino se identifica por nombre en su red, nunca por dirección.
-  if (/^[0-9.]+$/.test(value)) return 'Usa el nombre del contenedor, no una IP';
+  if (/^[0-9.]+$/.test(value))
+    return tr('Usa el nombre del contenedor, no una IP', 'Use the container name, not an IP');
   if (FORBIDDEN_UPSTREAMS.includes(value) || value.split('.')[0] === 'localhost')
-    return 'Ese nombre es de Launchpad';
+    return tr('Ese nombre es de Launchpad', 'That name belongs to Launchpad');
   if (FORBIDDEN_UPSTREAM_PREFIXES.some((prefix) => value.startsWith(prefix)))
-    return `Los nombres que empiezan por ${FORBIDDEN_UPSTREAM_PREFIXES.join(', ')} son de Launchpad`;
+    return tr(
+      `Los nombres que empiezan por ${FORBIDDEN_UPSTREAM_PREFIXES.join(', ')} son de Launchpad`,
+      `Names starting with ${FORBIDDEN_UPSTREAM_PREFIXES.join(', ')} belong to Launchpad`,
+    );
   return null;
 }
 
@@ -73,7 +93,9 @@ export type CreateExternalRouteInput = z.infer<typeof createExternalRouteSchema>
 
 export const updateExternalRouteSchema = createExternalRouteSchema
   .partial()
-  .refine((value) => Object.keys(value).length > 0, { message: 'No hay nada que cambiar' });
+  .refine((value) => Object.keys(value).length > 0, {
+    error: () => tr('No hay nada que cambiar', 'There is nothing to change'),
+  });
 export type UpdateExternalRouteInput = z.infer<typeof updateExternalRouteSchema>;
 
 export interface ExternalRoute {

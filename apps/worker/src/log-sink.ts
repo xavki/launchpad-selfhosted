@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { Redis } from 'ioredis';
 import {
   createMasker,
@@ -31,7 +32,10 @@ export function stripControl(raw: string): string {
 
 export function truncate(clean: string): string {
   return clean.length > MAX_LINE_CHARS
-    ? `${clean.slice(0, MAX_LINE_CHARS)} …[línea truncada]`
+    ? tr(
+        `${clean.slice(0, MAX_LINE_CHARS)} …[línea truncada]`,
+        `${clean.slice(0, MAX_LINE_CHARS)} …[line truncated]`,
+      )
     : clean;
 }
 
@@ -75,7 +79,10 @@ export class LogSink {
     let line = truncate(this.masker(stripControl(raw)));
     if (this.size + line.length + 1 > this.maxChars) {
       this.truncated = true;
-      line = `[log truncado: se superó el tamaño máximo de ${Math.round(this.maxChars / 1024)} KB]`;
+      line = tr(
+        `[log truncado: se superó el tamaño máximo de ${Math.round(this.maxChars / 1024)} KB]`,
+        `[log truncated: the maximum size of ${Math.round(this.maxChars / 1024)} KB was exceeded]`,
+      );
     }
     this.lines.push(line);
     this.size += line.length + 1;

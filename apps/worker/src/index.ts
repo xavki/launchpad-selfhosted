@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { Queue, Worker } from 'bullmq';
 import Docker from 'dockerode';
 import { sql } from 'drizzle-orm';
@@ -62,12 +63,28 @@ const caddy = new CaddyClient({ adminUrl: env.CADDY_ADMIN_URL, hostHeader: env.C
 
 // Falla al arrancar, con un mensaje claro, si falta Docker, el plugin buildx o Caddy.
 await docker.ping().catch((error: unknown) => {
-  throw new Error(`No se puede conectar con Docker: ${describeError(error)}`);
+  throw new Error(
+    tr(
+      `No se puede conectar con Docker: ${describeError(error)}`,
+      `Cannot connect to Docker: ${describeError(error)}`,
+    ),
+  );
 });
 const buildx = await runCommand('docker', ['buildx', 'version'], { onLine: () => {} });
-if (buildx.code !== 0) throw new Error('No está disponible `docker buildx` (plugin de BuildKit)');
+if (buildx.code !== 0)
+  throw new Error(
+    tr(
+      'No está disponible `docker buildx` (plugin de BuildKit)',
+      '`docker buildx` (BuildKit plugin) is not available',
+    ),
+  );
 await caddy.ping().catch((error: unknown) => {
-  throw new Error(`No se puede conectar con la Admin API de Caddy: ${describeError(error)}`);
+  throw new Error(
+    tr(
+      `No se puede conectar con la Admin API de Caddy: ${describeError(error)}`,
+      `Cannot connect to Caddy's Admin API: ${describeError(error)}`,
+    ),
+  );
 });
 
 // Cola persistente (conexión propia) para que el worker pueda encolar el deploy de un push pendiente.
@@ -135,7 +152,12 @@ function testPauseHooks(): ReleaseHooks | undefined {
 }
 
 await prepareDataDirs(deps.config.backup).catch((error: unknown) =>
-  log(`AVISO: permisos de las copias y las importaciones: ${describeError(error)}`),
+  log(
+    tr(
+      `AVISO: permisos de las copias y las importaciones: ${describeError(error)}`,
+      `WARNING: permissions of backups and imports: ${describeError(error)}`,
+    ),
+  ),
 );
 
 // Arranque, antes de consumir la cola: builds interrumpidos, cambios de versión a medias y
@@ -149,16 +171,36 @@ const swept = await sweepOnStartup({
   waitingForDb: await deploymentsWaitingForDb(dbQueue),
 });
 const cleanups = await requeueInterruptedCleanups(queue);
-if (cleanups > 0) log(`barrido: ${cleanups} limpiezas interrumpidas, encoladas de nuevo`);
+if (cleanups > 0)
+  log(
+    tr(
+      `barrido: ${cleanups} limpiezas interrumpidas, encoladas de nuevo`,
+      `sweep: ${cleanups} interrupted cleanups, queued again`,
+    ),
+  );
 log(
-  `barrido: ${swept.interrupted} interrumpidos, ${swept.lost} perdidos, ${swept.cleaned} temporales borrados`,
+  tr(
+    `barrido: ${swept.interrupted} interrumpidos, ${swept.lost} perdidos, ${swept.cleaned} temporales borrados`,
+    `sweep: ${swept.interrupted} interrupted, ${swept.lost} lost, ${swept.cleaned} temporary files deleted`,
+  ),
 );
 const recovered = await recoverStarting(deps, log);
-if (recovered > 0) log(`recuperación: ${recovered} cambios de versión a medias resueltos`);
+if (recovered > 0)
+  log(
+    tr(
+      `recuperación: ${recovered} cambios de versión a medias resueltos`,
+      `recovery: ${recovered} unfinished version switches resolved`,
+    ),
+  );
 await reconcileAll(deps, log);
 await consumePendingRedeploys({ db, enqueue }, log);
 await failInterruptedBackups(dbJobDeps).catch((error: unknown) =>
-  log(`copias de BD interrumpidas: ${describeError(error)}`),
+  log(
+    tr(
+      `copias de BD interrumpidas: ${describeError(error)}`,
+      `interrupted database backups: ${describeError(error)}`,
+    ),
+  ),
 );
 
 const worker = new Worker<JobData>(
@@ -178,7 +220,14 @@ const worker = new Worker<JobData>(
     maxStalledCount: 0,
   },
 );
-worker.on('failed', (job, error) => log(`job ${job?.id} falló: ${describeError(error)}`));
+worker.on('failed', (job, error) =>
+  log(
+    tr(
+      `job ${job?.id} falló: ${describeError(error)}`,
+      `job ${job?.id} failed: ${describeError(error)}`,
+    ),
+  ),
+);
 
 // ── BD gestionadas (Fase 7): cola aparte ────────────────────────────────────────
 // Una copia o restauración larga no bloquea los deploys. Coordinación con la limpieza y la reconciliación
@@ -186,14 +235,38 @@ worker.on('failed', (job, error) => log(`job ${job?.id} falló: ${describeError(
 const dbWorker = new Worker<DbJobData>(
   DB_QUEUE,
   async (job) => {
-    log(`job de BD ${job.id} (${job.data.kind}): empieza`);
+    log(
+      tr(
+        `job de BD ${job.id} (${job.data.kind}): empieza`,
+        `database job ${job.id} (${job.data.kind}): starting`,
+      ),
+    );
     const result = await handleDbJob(dbJobDeps, job.data, log);
-    log(`job de BD ${job.id} (${job.data.kind}): ${result}`);
+    log(
+      tr(
+        `job de BD ${job.id} (${job.data.kind}): ${result}`,
+        `database job ${job.id} (${job.data.kind}): ${result}`,
+      ),
+    );
   },
   { connection, concurrency: 1, autorun: false, maxStalledCount: 0 },
 );
-dbWorker.on('failed', (job, error) => log(`job de BD ${job?.id} falló: ${describeError(error)}`));
-dbWorker.on('error', (error) => log(`error del worker de BD: ${describeError(error)}`));
+dbWorker.on('failed', (job, error) =>
+  log(
+    tr(
+      `job de BD ${job?.id} falló: ${describeError(error)}`,
+      `database job ${job?.id} failed: ${describeError(error)}`,
+    ),
+  ),
+);
+dbWorker.on('error', (error) =>
+  log(
+    tr(
+      `error del worker de BD: ${describeError(error)}`,
+      `database worker error: ${describeError(error)}`,
+    ),
+  ),
+);
 // Copia diaria de todas las BD a las 03:00, hora de Madrid (D4). Job scheduler de BullMQ: vive en Redis,
 // así que sobrevive a reinicios del worker y no se duplica (upsert con un id fijo).
 await dbQueue.upsertJobScheduler(
@@ -220,7 +293,12 @@ async function hourlyBackupCheck() {
 const retentionTick = setInterval(
   () => {
     void hourlyBackupCheck().catch((error: unknown) =>
-      log(`repaso de las copias: ${describeError(error)}`),
+      log(
+        tr(
+          `repaso de las copias: ${describeError(error)}`,
+          `backup review: ${describeError(error)}`,
+        ),
+      ),
     );
   },
   60 * 60 * 1000,
@@ -228,17 +306,28 @@ const retentionTick = setInterval(
 // Operaciones de BD que nadie va a terminar (p. ej., Postgres no estaba cuando acabó una copia).
 const dbRecoveryTick = setInterval(() => {
   void recoverDbOperations(dbJobDeps, dbQueue, log, { startup: false }).catch((error: unknown) =>
-    log(`recuperación de BD: ${describeError(error)}`),
+    log(
+      tr(
+        `recuperación de BD: ${describeError(error)}`,
+        `database recovery: ${describeError(error)}`,
+      ),
+    ),
   );
 }, 60_000);
 const dbStatus = new DbStatusSampler({ db, docker, redis });
 const dbStatusTick = setInterval(() => {
   void dbStatus
     .sampleOnce()
-    .catch((error: unknown) => log(`estado de las BD: ${describeError(error)}`));
+    .catch((error: unknown) =>
+      log(
+        tr(`estado de las BD: ${describeError(error)}`, `database status: ${describeError(error)}`),
+      ),
+    );
 }, DB_STATUS_INTERVAL_SECONDS * 1000);
 void dbStatus.sampleOnce().catch(() => {});
-worker.on('error', (error) => log(`error del worker: ${describeError(error)}`));
+worker.on('error', (error) =>
+  log(tr(`error del worker: ${describeError(error)}`, `worker error: ${describeError(error)}`)),
+);
 
 // Reconciliación periódica. Si hay un job en curso, se salta la vuelta (nunca corre a la vez que un
 // cambio de versión). El barrido y recoverStarting son seguros aquí: con el cerrojo libre no hay ningún job
@@ -265,18 +354,37 @@ const sampler = new MetricsSampler({
       .catch(() => {}),
 });
 const metricsTick = setInterval(() => {
-  void sampler.sampleOnce().catch((error: unknown) => log(`métricas: ${describeError(error)}`));
+  void sampler
+    .sampleOnce()
+    .catch((error: unknown) =>
+      log(tr(`métricas: ${describeError(error)}`, `metrics: ${describeError(error)}`)),
+    );
   void sampler
     .sampleDbOnce()
-    .catch((error: unknown) => log(`métricas de la BD: ${describeError(error)}`));
+    .catch((error: unknown) =>
+      log(
+        tr(
+          `métricas de la BD: ${describeError(error)}`,
+          `database metrics: ${describeError(error)}`,
+        ),
+      ),
+    );
 }, METRICS_INTERVAL_SECONDS * 1000);
 const appLogs = new AppLogManager({ db, docker, redis, keys: keyringFromEnv(env), log });
 const appLogsTick = setInterval(() => {
-  void appLogs.tick().catch((error: unknown) => log(`logs de apps: ${describeError(error)}`));
+  void appLogs
+    .tick()
+    .catch((error: unknown) =>
+      log(tr(`logs de apps: ${describeError(error)}`, `app logs: ${describeError(error)}`)),
+    );
 }, 2000);
 const dbLogs = new DbLogManager({ db, docker, redis, keys: keyringFromEnv(env), log });
 const dbLogsTick = setInterval(() => {
-  void dbLogs.tick().catch((error: unknown) => log(`logs de la BD: ${describeError(error)}`));
+  void dbLogs
+    .tick()
+    .catch((error: unknown) =>
+      log(tr(`logs de la BD: ${describeError(error)}`, `database logs: ${describeError(error)}`)),
+    );
 }, 2000);
 
 // ── Servicios del servidor (Fase 6b), solo lectura ─────────────────────────────
@@ -306,7 +414,11 @@ const serviceLogs = new ServiceLogManager({
 const serviceLogsTick = setInterval(() => {
   void serviceLogs
     .tick()
-    .catch((error: unknown) => log(`logs de servicios: ${describeError(error)}`));
+    .catch((error: unknown) =>
+      log(
+        tr(`logs de servicios: ${describeError(error)}`, `service logs: ${describeError(error)}`),
+      ),
+    );
 }, 2000);
 
 // Limpieza de imágenes (Fase 8b): como mucho una vez por hora, dentro de la vuelta de reconciliación para
@@ -317,7 +429,7 @@ let lastImageGc = 0;
 const tick = setInterval(() => {
   if (lock.busy) {
     void restoreMissingRoutes(deps, log).catch((error: unknown) =>
-      log(`rutas perdidas: ${describeError(error)}`),
+      log(tr(`rutas perdidas: ${describeError(error)}`, `lost routes: ${describeError(error)}`)),
     );
     return;
   }
@@ -339,16 +451,35 @@ const tick = setInterval(() => {
           keepPerProject: env.IMAGES_KEEP_PER_PROJECT,
           buildCacheMaxAgeHours: env.BUILD_CACHE_MAX_AGE_HOURS,
           log,
-        }).catch((error: unknown) => log(`limpieza de imágenes: ${describeError(error)}`));
+        }).catch((error: unknown) =>
+          log(
+            tr(
+              `limpieza de imágenes: ${describeError(error)}`,
+              `image cleanup: ${describeError(error)}`,
+            ),
+          ),
+        );
       }
     })
-    .catch((error: unknown) => log(`reconciliación fallida: ${describeError(error)}`));
+    .catch((error: unknown) =>
+      log(
+        tr(
+          `reconciliación fallida: ${describeError(error)}`,
+          `reconciliation failed: ${describeError(error)}`,
+        ),
+      ),
+    );
 }, env.RECONCILE_INTERVAL_SECONDS * 1000);
 
 // Cierre ordenado: deja de aceptar jobs y espera a que termine el que está en curso.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
-    log(`${signal} recibido, esperando al job en curso`);
+    log(
+      tr(
+        `${signal} recibido, esperando al job en curso`,
+        `${signal} received, waiting for the current job`,
+      ),
+    );
     clearInterval(tick);
     clearInterval(metricsTick);
     clearInterval(appLogsTick);
@@ -370,7 +501,12 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     // caídas mientras tanto. Lo que queda a medias se resuelve al volver a arrancar.
     const gone = untilGone(() => Promise.all([db.execute(sql`select 1`), redis.ping()]));
     if (await Promise.race([finished.then(() => false), gone.then(() => true)])) {
-      log('Postgres o Redis ya se han parado: no se espera al job en curso');
+      log(
+        tr(
+          'Postgres o Redis ya se han parado: no se espera al job en curso',
+          'Postgres or Redis have already stopped: not waiting for the current job',
+        ),
+      );
       process.exit(1);
     }
     await dbQueue.close();
@@ -384,11 +520,21 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 log(
-  `escuchando la cola "${BUILD_QUEUE}" (dominio ${env.BASE_DOMAIN}, Caddy ${env.CADDY_ADMIN_URL})`,
+  tr(
+    `escuchando la cola "${BUILD_QUEUE}" (dominio ${env.BASE_DOMAIN}, Caddy ${env.CADDY_ADMIN_URL})`,
+    `listening on queue "${BUILD_QUEUE}" (domain ${env.BASE_DOMAIN}, Caddy ${env.CADDY_ADMIN_URL})`,
+  ),
 );
 void worker.run();
 // Las operaciones de BD que se cortaron se resuelven antes de aceptar otras, pero sin esperar aquí: volver a
 // cargar una copia puede tardar, y los deploys no tienen por qué pararse.
 void recoverDbOperations(dbJobDeps, dbQueue, log, { startup: true })
-  .catch((error: unknown) => log(`recuperación de BD: ${describeError(error)}`))
+  .catch((error: unknown) =>
+    log(
+      tr(
+        `recuperación de BD: ${describeError(error)}`,
+        `database recovery: ${describeError(error)}`,
+      ),
+    ),
+  )
   .finally(() => void dbWorker.run());

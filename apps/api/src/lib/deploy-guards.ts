@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import { deployment, managedDatabase, type Db } from '@launchpad/db';
 import { ACTIVE_DEPLOYMENT_STATUSES } from '@launchpad/shared';
@@ -41,6 +42,9 @@ export async function assertDatabaseNotBeingReplaced(db: Db, projectId: string):
   throw new HttpError(
     409,
     'DATABASE_BUSY',
-    'Se están reemplazando los datos de la base de datos del proyecto: espera a que termine',
+    tr(
+      'Se están reemplazando los datos de la base de datos del proyecto: espera a que termine',
+      "The project's database data is being replaced: wait for it to finish",
+    ),
   );
 }

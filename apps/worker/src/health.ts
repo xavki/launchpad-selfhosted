@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import type { HealthCheckKind } from '@launchpad/shared';
 import { buildProbeSpec, assertSafeSpec } from './container-spec';
@@ -32,12 +33,18 @@ async function assertAlive(docker: Docker, name: string) {
   const info = await docker.getContainer(name).inspect();
   if (info.RestartCount > 0) {
     throw new NotReadyError(
-      `El contenedor se reinició ${info.RestartCount} vez/veces mientras arrancaba`,
+      tr(
+        `El contenedor se reinició ${info.RestartCount} vez/veces mientras arrancaba`,
+        `The container restarted ${info.RestartCount} time(s) while starting`,
+      ),
     );
   }
   if (!info.State.Running) {
     throw new NotReadyError(
-      `El contenedor se detuvo al arrancar (código de salida ${info.State.ExitCode})`,
+      tr(
+        `El contenedor se detuvo al arrancar (código de salida ${info.State.ExitCode})`,
+        `The container stopped while starting (exit code ${info.State.ExitCode})`,
+      ),
     );
   }
   return info;
@@ -51,7 +58,10 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
   if (kind === 'liveness') {
     // Solo SUPERVIVENCIA: no demuestra que la app atienda peticiones.
     log(
-      `Comprobación de supervivencia: ${Math.round(options.livenessMs / 1000)} s vivo sin reinicios (NO comprueba disponibilidad HTTP)`,
+      tr(
+        `Comprobación de supervivencia: ${Math.round(options.livenessMs / 1000)} s vivo sin reinicios (NO comprueba disponibilidad HTTP)`,
+        `Survival check: ${Math.round(options.livenessMs / 1000)} s alive without restarts (does NOT check HTTP availability)`,
+      ),
     );
     const until = Date.now() + options.livenessMs;
     while (Date.now() < until) {
@@ -63,23 +73,40 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
   }
 
   if (kind === 'http-probe') {
-    if (!options.probe) throw new Error('Falta la configuración de la sonda HTTP');
+    if (!options.probe)
+      throw new Error(
+        tr('Falta la configuración de la sonda HTTP', 'The HTTP probe configuration is missing'),
+      );
     log(
-      `Comprobación de disponibilidad: petición HTTP a ${options.probe.target} desde la red del proyecto`,
+      tr(
+        `Comprobación de disponibilidad: petición HTTP a ${options.probe.target} desde la red del proyecto`,
+        `Readiness check: HTTP request to ${options.probe.target} from the project's network`,
+      ),
     );
     while (Date.now() < deadline) {
       await assertAlive(docker, containerName);
       if (await runProbe(docker, options.probe, PROBE_TIMEOUT_MS)) return;
       await sleep(poll);
     }
-    throw new NotReadyError(`La app no respondió por HTTP en ${Math.round(timeoutMs / 1000)} s`);
+    throw new NotReadyError(
+      tr(
+        `La app no respondió por HTTP en ${Math.round(timeoutMs / 1000)} s`,
+        `The app did not answer over HTTP within ${Math.round(timeoutMs / 1000)} s`,
+      ),
+    );
   }
 
   // generated / image: el HEALTHCHECK de Docker decide.
   log(
     kind === 'generated'
-      ? 'Comprobación de disponibilidad: HEALTHCHECK HTTP de Launchpad'
-      : 'Comprobación de disponibilidad: HEALTHCHECK definido en el Dockerfile del repo',
+      ? tr(
+          'Comprobación de disponibilidad: HEALTHCHECK HTTP de Launchpad',
+          "Readiness check: Launchpad's HTTP HEALTHCHECK",
+        )
+      : tr(
+          'Comprobación de disponibilidad: HEALTHCHECK definido en el Dockerfile del repo',
+          "Readiness check: HEALTHCHECK defined in the repo's Dockerfile",
+        ),
   );
   while (Date.now() < deadline) {
     const info = await assertAlive(docker, containerName);
@@ -88,11 +115,21 @@ export async function waitUntilReady(options: WaitOptions): Promise<void> {
     if (health?.Status === 'unhealthy') {
       // Sin recortar: puede llevar secretos de la app, y quien lo muestra los oculta ANTES de cortarlo.
       const last = health.Log?.at(-1)?.Output?.trim();
-      throw new NotReadyError(`El healthcheck falló${last ? `: ${last}` : ''}`);
+      throw new NotReadyError(
+        tr(
+          `El healthcheck falló${last ? `: ${last}` : ''}`,
+          `The healthcheck failed${last ? `: ${last}` : ''}`,
+        ),
+      );
     }
     await sleep(poll);
   }
-  throw new NotReadyError(`El healthcheck no pasó en ${Math.round(timeoutMs / 1000)} s`);
+  throw new NotReadyError(
+    tr(
+      `El healthcheck no pasó en ${Math.round(timeoutMs / 1000)} s`,
+      `The healthcheck did not pass within ${Math.round(timeoutMs / 1000)} s`,
+    ),
+  );
 }
 
 const PROBE_TIMEOUT_MS = 8000;

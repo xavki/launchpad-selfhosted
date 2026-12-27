@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { ServerResponse } from 'node:http';
 import { desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
@@ -76,12 +77,16 @@ export const servicesRoutes: FastifyPluginAsync<ServicesOptions> = async (app, o
   // logs, ocultados, en la página del proyecto). El grupo lo calculó el worker con etiquetas + nombre.
   async function findService(name: string): Promise<ServiceInfo> {
     const service = (await snapshot()).services.find((s) => s.name === name);
-    if (!service) throw new HttpError(404, 'NOT_FOUND', 'Contenedor no encontrado');
+    if (!service)
+      throw new HttpError(404, 'NOT_FOUND', tr('Contenedor no encontrado', 'Container not found'));
     if (!logsRequireOptIn(service.group)) {
       throw new HttpError(
         409,
         'LAUNCHPAD_APP',
-        'Es una app de Launchpad: sus logs están en la página del proyecto',
+        tr(
+          'Es una app de Launchpad: sus logs están en la página del proyecto',
+          'This is a Launchpad app: its logs are on the project page',
+        ),
       );
     }
     return service;
@@ -159,10 +164,21 @@ export const servicesRoutes: FastifyPluginAsync<ServicesOptions> = async (app, o
     const name = nameParam(request.params);
     await findService(name);
     if (!(await optedIn(name))) {
-      throw new HttpError(403, 'LOGS_DISABLED', 'Los logs de este contenedor están desactivados');
+      throw new HttpError(
+        403,
+        'LOGS_DISABLED',
+        tr(
+          'Los logs de este contenedor están desactivados',
+          'Logs for this container are disabled',
+        ),
+      );
     }
     if (openStreams.size >= maxConcurrent) {
-      throw new HttpError(429, 'TOO_MANY_STREAMS', 'Demasiados visores de logs abiertos');
+      throw new HttpError(
+        429,
+        'TOO_MANY_STREAMS',
+        tr('Demasiados visores de logs abiertos', 'Too many log viewers open'),
+      );
     }
     const interestKey = serviceLogInterestKey(name);
     const streamKey = serviceLogStreamKey(name);
@@ -217,7 +233,11 @@ export const servicesRoutes: FastifyPluginAsync<ServicesOptions> = async (app, o
         }
       }
     } catch (error) {
-      if (!closed) request.log.error(error, 'error en el stream de logs del servicio');
+      if (!closed)
+        request.log.error(
+          error,
+          tr('error en el stream de logs del servicio', 'error in the service log stream'),
+        );
     } finally {
       openStreams.delete(close);
       close();

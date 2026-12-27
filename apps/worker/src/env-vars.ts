@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { eq } from 'drizzle-orm';
 import { project, projectEnvVar, type Db } from '@launchpad/db';
 import { envVarNameIssue, type EnvVarScope, type SecretValue } from '@launchpad/shared';
@@ -38,7 +39,8 @@ export async function loadProjectEnv(
     .leftJoin(projectEnvVar, eq(projectEnvVar.projectId, project.id))
     .where(eq(project.id, projectId));
   const first = joined[0];
-  if (!first) throw new EnvLoadError('El proyecto ya no existe');
+  if (!first)
+    throw new EnvLoadError(tr('El proyecto ya no existe', 'The project no longer exists'));
   const rows = joined.flatMap((row) => (row.variable ? [row.variable] : []));
 
   const env: ProjectEnv = {
@@ -50,14 +52,22 @@ export async function loadProjectEnv(
   if (rows.length === 0) return env;
   if (!keys) {
     throw new EnvLoadError(
-      'El proyecto tiene variables de entorno, pero el worker no tiene MASTER_KEY',
+      tr(
+        'El proyecto tiene variables de entorno, pero el worker no tiene MASTER_KEY',
+        'The project has environment variables, but the worker has no MASTER_KEY',
+      ),
     );
   }
   for (const row of rows) {
     // El worker no se fía de la BD: vuelve a validar el nombre en su ámbito (por ejemplo, que una
     // variable de build no pise DOCKER_HOST en el entorno del proceso docker).
     if (envVarNameIssue(row.name, row.scope as EnvVarScope)) {
-      throw new EnvLoadError(`La variable ${row.name} tiene un nombre no permitido`);
+      throw new EnvLoadError(
+        tr(
+          `La variable ${row.name} tiene un nombre no permitido`,
+          `Variable ${row.name} has a name that is not allowed`,
+        ),
+      );
     }
     let value: string;
     try {
@@ -65,7 +75,10 @@ export async function loadProjectEnv(
     } catch {
       // Solo el nombre: ni el valor ni el texto cifrado.
       throw new EnvLoadError(
-        `No se pudo descifrar la variable ${row.name} (¿MASTER_KEY distinta o dato manipulado?)`,
+        tr(
+          `No se pudo descifrar la variable ${row.name} (¿MASTER_KEY distinta o dato manipulado?)`,
+          `Could not decrypt variable ${row.name} (different MASTER_KEY or tampered data?)`,
+        ),
       );
     }
     env[row.scope].push({ name: row.name, value });

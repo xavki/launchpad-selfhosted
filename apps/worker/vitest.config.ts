@@ -7,6 +7,8 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 export default defineConfig({
   test: {
+    // Las pruebas comprueban los mensajes en español.
+    env: { LAUNCHPAD_LANG: 'es' },
     globalSetup: ['./test/global-setup.ts'],
     // Comparten BD de Postgres, Redis y Docker: en serie para no pisarse.
     fileParallelism: false,

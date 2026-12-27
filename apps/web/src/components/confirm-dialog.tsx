@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useId, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import {
@@ -79,7 +80,9 @@ function ConfirmBody({
         <div className="space-y-2">
           <Label htmlFor={inputId}>
             <span>
-              Escribe <code>{nameToType}</code> para confirmarlo
+              {tr('Escribe ', 'Type ')}
+              <code>{nameToType}</code>
+              {tr(' para confirmarlo', ' to confirm')}
             </span>
           </Label>
           <Input
@@ -103,7 +106,9 @@ function ConfirmBody({
       )}
       <ErrorText error={action.error} />
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={action.isPending}>Cancelar</AlertDialogCancel>
+        <AlertDialogCancel disabled={action.isPending}>
+          {tr('Cancelar', 'Cancel')}
+        </AlertDialogCancel>
         {/* Botón normal, no AlertDialogAction: el diálogo sigue abierto hasta que la acción termine. */}
         <Button
           variant={destructive ? 'destructive' : 'default'}

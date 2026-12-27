@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FolderGit2, GitBranch, Globe, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -40,23 +41,25 @@ export function ProjectsPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <PageHeading title="Proyectos" />
+        <PageHeading title={tr('Proyectos', 'Projects')} />
         {projects.data && projects.data.length > 0 && (
           <Button onClick={openCreate}>
-            <Plus /> Nuevo proyecto
+            <Plus />
+            {tr(' Nuevo proyecto', ' New project')}
           </Button>
         )}
       </div>
 
       {projects.isPending && (
         <div className="text-muted-foreground flex items-center justify-center gap-2 py-16">
-          <Loader2 className="animate-spin" /> Cargando proyectos…
+          <Loader2 className="animate-spin" />
+          {tr(' Cargando proyectos…', ' Loading projects…')}
         </div>
       )}
 
       {projects.isLoadingError && (
         <LoadError error={projects.error} onRetry={() => void projects.refetch()}>
-          No se pudieron cargar los proyectos:{' '}
+          {tr('No se pudieron cargar los proyectos:', 'Could not load the projects:')}{' '}
         </LoadError>
       )}
 
@@ -64,13 +67,16 @@ export function ProjectsPage() {
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
             <FolderGit2 className="text-muted-foreground size-10" />
-            <h2 className="text-lg font-medium">Aún no hay proyectos</h2>
+            <h2 className="text-lg font-medium">{tr('Aún no hay proyectos', 'No projects yet')}</h2>
             <p className="text-muted-foreground max-w-sm text-sm">
-              Crea tu primer proyecto a partir de un repositorio de GitHub para empezar a
-              desplegarlo.
+              {tr(
+                'Crea tu primer proyecto a partir de un repositorio de GitHub para empezar a desplegarlo.',
+                'Create your first project from a GitHub repository to start deploying it.',
+              )}
             </p>
             <Button onClick={openCreate} className="mt-2">
-              <Plus /> Crear proyecto
+              <Plus />
+              {tr(' Crear proyecto', ' Create project')}
             </Button>
           </CardContent>
         </Card>
@@ -133,7 +139,10 @@ function ProjectCard({
               <Globe className="size-3.5 shrink-0" />
               <span className="truncate">{project.subdomain}</span>
             </span>
-            <span>Puerto {project.port}</span>
+            <span>
+              {tr('Puerto ', 'Port ')}
+              {project.port}
+            </span>
           </div>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -143,16 +152,18 @@ function ProjectCard({
             onClick={onEdit}
             aria-label={`Editar ${project.name}`}
           >
-            <Pencil /> Editar
+            <Pencil />
+            {tr(' Editar', ' Edit')}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={onDelete}
             className="text-destructive"
-            aria-label={`Borrar ${project.name}`}
+            aria-label={tr(`Borrar ${project.name}`, `Delete ${project.name}`)}
           >
-            <Trash2 /> Borrar
+            <Trash2 />
+            {tr(' Borrar', ' Delete')}
           </Button>
         </div>
       </CardContent>

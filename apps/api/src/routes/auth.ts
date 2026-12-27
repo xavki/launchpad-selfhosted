@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { adminUser } from '@launchpad/db';
@@ -13,7 +14,12 @@ const COOKIE_PATH = '/';
 export async function requireAuth(request: FastifyRequest): Promise<void> {
   const token = request.cookies[SESSION_COOKIE];
   const user = token ? await findSessionUser(request.server.db, token) : null;
-  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sesión no válida o caducada');
+  if (!user)
+    throw new HttpError(
+      401,
+      'UNAUTHENTICATED',
+      tr('Sesión no válida o caducada', 'Invalid or expired session'),
+    );
   request.admin = user;
 }
 
@@ -34,7 +40,11 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       // el mismo mensaje genérico: no se revela si falló el usuario o la contraseña.
       const valid = await verifyPassword(admin?.passwordHash ?? (await getDummyHash()), password);
       if (!admin || !valid) {
-        throw new HttpError(401, 'INVALID_CREDENTIALS', 'Usuario o contraseña incorrectos');
+        throw new HttpError(
+          401,
+          'INVALID_CREDENTIALS',
+          tr('Usuario o contraseña incorrectos', 'Wrong username or password'),
+        );
       }
 
       const { token, expiresAt } = await createSession(app.db, admin.id, app.env.SESSION_TTL_HOURS);

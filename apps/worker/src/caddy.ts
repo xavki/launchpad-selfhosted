@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { request } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { KeyedLock } from './lock';
@@ -88,11 +89,20 @@ export function externalProxyRoute(routeId: string, host: string, upstream: stri
 }
 
 const STOPPED_PAGE =
-  '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Aplicación detenida</title>' +
+  tr(
+    '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Aplicación detenida</title>',
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Application stopped</title>',
+  ) +
   '<meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
   '<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">' +
-  '<h1>Aplicación detenida</h1><p>Esta aplicación está parada en este momento. ' +
-  'Vuelve a intentarlo más tarde.</p></body></html>';
+  tr(
+    '<h1>Aplicación detenida</h1><p>Esta aplicación está parada en este momento. ',
+    '<h1>Application stopped</h1><p>This application is currently stopped. ',
+  ) +
+  tr(
+    'Vuelve a intentarlo más tarde.</p></body></html>',
+    'Please try again later.</p></body></html>',
+  );
 
 export function stoppedRoute(projectId: string, host: string): CaddyRoute {
   return {
@@ -149,7 +159,12 @@ export class CaddyClient {
         reject(
           error instanceof CaddyError
             ? error
-            : new CaddyError(`Admin API de Caddy no disponible: ${error.message}`),
+            : new CaddyError(
+                tr(
+                  `Admin API de Caddy no disponible: ${error.message}`,
+                  `Caddy Admin API not available: ${error.message}`,
+                ),
+              ),
         );
       const req = request(
         {
@@ -172,7 +187,14 @@ export class CaddyClient {
         },
       );
       req.on('timeout', () =>
-        req.destroy(new CaddyError(`Caddy no respondió en ${this.timeoutMs} ms`)),
+        req.destroy(
+          new CaddyError(
+            tr(
+              `Caddy no respondió en ${this.timeoutMs} ms`,
+              `Caddy did not answer within ${this.timeoutMs} ms`,
+            ),
+          ),
+        ),
       );
       req.on('error', fail);
       req.end(payload);
@@ -209,7 +231,12 @@ export class CaddyClient {
   // las que se pierden se reponen con un job en marcha (restoreMissingRoutes) y a la vez saldría duplicada.
   private async write<T>(id: string, fn: (exists: boolean) => Promise<T>): Promise<T> {
     if (!isManagedRouteId(id))
-      throw new CaddyError(`Id de ruta no gestionado por Launchpad: ${id}`);
+      throw new CaddyError(
+        tr(
+          `Id de ruta no gestionado por Launchpad: ${id}`,
+          `Route id not managed by Launchpad: ${id}`,
+        ),
+      );
     return this.writes.run(id, async () => fn((await this.getRoute(id)) !== null));
   }
 

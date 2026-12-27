@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { eq } from 'drizzle-orm';
 import { project } from '@launchpad/db';
 import { jobDataSchema } from '@launchpad/shared';
@@ -44,7 +45,7 @@ export async function handleJob(
 ): Promise<string> {
   const parsed = jobDataSchema.safeParse(raw);
   if (!parsed.success) {
-    log('job con datos inválidos: se descarta');
+    log(tr('job con datos inválidos: se descarta', 'job with invalid data: discarded'));
     return 'invalid';
   }
   const job = parsed.data;
@@ -62,18 +63,23 @@ export async function handleJob(
   }
   if (job.kind === 'alert-test') {
     // «Enviar prueba» del panel: la URL de Discord solo la tiene el worker.
-    if (!deps.alerter) return 'alert-test: sin notificador';
+    if (!deps.alerter) return tr('alert-test: sin notificador', 'alert-test: no notifier');
     return `alert-test: ${await deps.alerter.notify({
       projectId: null,
       kind: 'test',
-      message:
+      message: tr(
         'Alerta de prueba enviada desde el panel. Si la ves en Discord, las alertas funcionan.',
+        'Test alert sent from the dashboard. If you see it in Discord, alerts are working.',
+      ),
     })}`;
   }
 
   if (job.kind === 'external-routes') {
     const r = await reconcileExternalRoutes(deps, log);
-    return `external-routes: ${r.applied} aplicadas, ${r.errors} con problemas`;
+    return tr(
+      `external-routes: ${r.applied} aplicadas, ${r.errors} con problemas`,
+      `external-routes: ${r.applied} applied, ${r.errors} with problems`,
+    );
   }
 
   const { projectId } = job;
@@ -91,7 +97,10 @@ export async function handleJob(
           finalBackup: job.kind === 'cleanup' && 'finalBackup' in job ? job.finalBackup : false,
           projectName: 'projectName' in job ? job.projectName : undefined,
         });
-        return `cleanup ruta=${result.route} contenedores=${result.containers} red=${result.network} bd=${result.database}`;
+        return tr(
+          `cleanup ruta=${result.route} contenedores=${result.containers} red=${result.network} bd=${result.database}`,
+          `cleanup route=${result.route} containers=${result.containers} network=${result.network} db=${result.database}`,
+        );
       }
       case 'sync': {
         const [proj] = await deps.db.select().from(project).where(eq(project.id, projectId));

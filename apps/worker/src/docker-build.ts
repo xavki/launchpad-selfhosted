@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { SecretValue } from '@launchpad/shared';
 import { PASSTHROUGH_ENV, runCommand, safeEnv, type RunResult } from './run-command';
 
@@ -58,7 +59,12 @@ export function buildEnv(buildVars: readonly SecretValue[] = []): NodeJS.Process
   const reserved = new Set(PASSTHROUGH_ENV.map((name) => name.toUpperCase()));
   for (const { name } of buildVars) {
     if (reserved.has(name.toUpperCase()) || /^(DOCKER_|BUILDKIT_|BUILDX_)/i.test(name)) {
-      throw new Error(`La variable de build ${name} pisaría la configuración de docker`);
+      throw new Error(
+        tr(
+          `La variable de build ${name} pisaría la configuración de docker`,
+          `The build variable ${name} would override docker's configuration`,
+        ),
+      );
     }
   }
   return safeEnv(Object.fromEntries(buildVars.map(({ name, value }) => [name, value])));

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 // Cifrado de secretos en la BD con AES-256-GCM: secreto del webhook (Fase 4) y variables de entorno
@@ -31,7 +32,12 @@ export interface Keyring {
 export function parseMasterKey(raw: string): Buffer {
   const key = Buffer.from(raw, 'base64');
   if (key.length !== 32 || key.toString('base64') !== raw.replace(/\s/g, '')) {
-    throw new Error('MASTER_KEY debe ser 32 bytes aleatorios en base64 (openssl rand -base64 32)');
+    throw new Error(
+      tr(
+        'MASTER_KEY debe ser 32 bytes aleatorios en base64 (openssl rand -base64 32)',
+        'MASTER_KEY must be 32 random bytes in base64 (openssl rand -base64 32)',
+      ),
+    );
   }
   return key;
 }
@@ -53,7 +59,9 @@ export function encrypt(key: Buffer, plaintext: string, aad: string): string {
 function decryptWith(key: Buffer, stored: string, aad: string): string {
   const [version, iv, tag, ciphertext, ...rest] = stored.split(':');
   if (version !== VERSION || !iv || !tag || ciphertext === undefined || rest.length > 0) {
-    throw new DecryptError('Formato de secreto cifrado desconocido');
+    throw new DecryptError(
+      tr('Formato de secreto cifrado desconocido', 'Unknown encrypted secret format'),
+    );
   }
   try {
     const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(iv, 'base64url'));
@@ -65,7 +73,7 @@ function decryptWith(key: Buffer, stored: string, aad: string): string {
     ]).toString('utf8');
   } catch {
     // No se distingue el motivo (clave, AAD o datos manipulados) ni se incluye nada del secreto.
-    throw new DecryptError('No se pudo descifrar el secreto');
+    throw new DecryptError(tr('No se pudo descifrar el secreto', 'Could not decrypt the secret'));
   }
 }
 

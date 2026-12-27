@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, KeyRound, Loader2, Webhook } from 'lucide-react';
@@ -11,18 +12,21 @@ import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
 const OUTCOME_LABELS: Record<WebhookOutcome, string> = {
-  processing: 'En proceso',
-  ping: 'Ping (configuración correcta)',
-  queued: 'Deploy encolado',
-  coalesced: 'Se desplegará al terminar lo que hay en curso',
-  ignored_event: 'Evento ignorado',
-  ignored_ref: 'Otra rama o tag',
-  ignored_deleted: 'Rama borrada',
-  repo_mismatch: 'Repositorio distinto',
-  auto_deploy_off: 'Deploy automático desactivado',
-  project_stopped: 'Proyecto parado',
-  invalid_payload: 'Payload inválido',
-  queue_unavailable: 'Cola no disponible',
+  processing: tr('En proceso', 'In progress'),
+  ping: tr('Ping (configuración correcta)', 'Ping (setup is correct)'),
+  queued: tr('Deploy encolado', 'Deploy queued'),
+  coalesced: tr(
+    'Se desplegará al terminar lo que hay en curso',
+    'Will deploy when the current work finishes',
+  ),
+  ignored_event: tr('Evento ignorado', 'Event ignored'),
+  ignored_ref: tr('Otra rama o tag', 'Another branch or tag'),
+  ignored_deleted: tr('Rama borrada', 'Branch deleted'),
+  repo_mismatch: tr('Repositorio distinto', 'Different repository'),
+  auto_deploy_off: tr('Deploy automático desactivado', 'Automatic deploy disabled'),
+  project_stopped: tr('Proyecto parado', 'Project stopped'),
+  invalid_payload: tr('Payload inválido', 'Invalid payload'),
+  queue_unavailable: tr('Cola no disponible', 'Queue not available'),
 };
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -51,8 +55,9 @@ function CopyButton({ value, label }: { value: string; label: string }) {
         {result === 'copied' ? <Check /> : <Copy />}
       </Button>
       <span role="status" className="text-xs empty:hidden">
-        {result === 'copied' && 'Copiado'}
-        {result === 'failed' && 'No se pudo copiar: selecciónalo a mano'}
+        {result === 'copied' && tr('Copiado', 'Copied')}
+        {result === 'failed' &&
+          tr('No se pudo copiar: selecciónalo a mano', 'Could not copy: select it by hand')}
       </span>
     </span>
   );
@@ -102,7 +107,8 @@ export function WebhookSection({ project }: { project: Project }) {
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-medium">
-        <Webhook className="size-4" /> Webhook de GitHub
+        <Webhook className="size-4" />
+        {tr(' Webhook de GitHub', ' GitHub webhook')}
       </h2>
       <Card>
         <CardContent className="space-y-4 py-4 text-sm">
@@ -110,20 +116,28 @@ export function WebhookSection({ project }: { project: Project }) {
             <div className="flex items-center gap-2">
               {webhook.isPending && (
                 <span className="text-muted-foreground flex items-center gap-2">
-                  <Loader2 className="size-4 animate-spin" /> Cargando…
+                  <Loader2 className="size-4 animate-spin" />
+                  {tr(' Cargando…', ' Loading…')}
                 </span>
               )}
-              <QueryError query={webhook}>No se pudo cargar el webhook: </QueryError>
-              {info && !info.configured && <Badge variant="secondary">Sin configurar</Badge>}
+              <QueryError query={webhook}>
+                {tr('No se pudo cargar el webhook: ', 'Could not load the webhook: ')}
+              </QueryError>
+              {info && !info.configured && (
+                <Badge variant="secondary">{tr('Sin configurar', 'Not configured')}</Badge>
+              )}
               {info?.configured && !info.verifiedAt && (
-                <Badge variant="secondary">Configurado (sin ping todavía)</Badge>
+                <Badge variant="secondary">
+                  {tr('Configurado (sin ping todavía)', 'Configured (no ping yet)')}
+                </Badge>
               )}
               {info?.configured && info.verifiedAt && (
                 <Badge
                   variant="secondary"
                   className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                 >
-                  Verificado {formatDate(info.verifiedAt)}
+                  {tr('Verificado ', 'Verified ')}
+                  {formatDate(info.verifiedAt)}
                 </Badge>
               )}
             </div>
@@ -135,7 +149,8 @@ export function WebhookSection({ project }: { project: Project }) {
                 onChange={(event) => toggleAuto.mutate(event.target.checked)}
               />
               <span>
-                Deploy automático con cada push a <code>{project.branch}</code>
+                {tr('Deploy automático con cada push a ', 'Automatic deploy on every push to ')}
+                <code>{project.branch}</code>
               </span>
             </label>
           </div>
@@ -148,27 +163,41 @@ export function WebhookSection({ project }: { project: Project }) {
                 <code className="bg-muted min-w-0 flex-1 rounded px-2 py-1 break-all">
                   {info.url}
                 </code>
-                <CopyButton value={info.url} label="Copiar URL" />
+                <CopyButton value={info.url} label={tr('Copiar URL', 'Copy URL')} />
               </div>
             </div>
           )}
 
           {secret && (
             <div className="space-y-1 rounded-md border border-amber-500/50 p-3">
-              <p className="font-medium">Secreto (solo se muestra ahora: cópialo en GitHub)</p>
+              <p className="font-medium">
+                {tr(
+                  'Secreto (solo se muestra ahora: cópialo en GitHub)',
+                  'Secret (shown only now: copy it into GitHub)',
+                )}
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <code className="bg-muted min-w-0 flex-1 rounded px-2 py-1 break-all">
                   {secret}
                 </code>
-                <CopyButton value={secret} label="Copiar secreto" />
+                <CopyButton value={secret} label={tr('Copiar secreto', 'Copy secret')} />
               </div>
             </div>
           )}
 
           {info && (
             <p className="text-muted-foreground">
-              En GitHub: <em>Settings → Webhooks → Add webhook</em>. Payload URL la de arriba,
-              Content type <code>application/json</code>, el secreto generado y solo el evento{' '}
+              {tr('En GitHub: ', 'On GitHub: ')}
+              <em>Settings → Webhooks → Add webhook</em>
+              {tr(
+                '. Payload URL la de arriba, Content type ',
+                '. Payload URL: the one above, Content type ',
+              )}
+              <code>application/json</code>
+              {tr(
+                ', el secreto generado y solo el evento',
+                ', the generated secret and only this event:',
+              )}{' '}
               <em>push</em>.
             </p>
           )}
@@ -178,10 +207,11 @@ export function WebhookSection({ project }: { project: Project }) {
               {info.configured ? (
                 <>
                   <Button variant="outline" onClick={() => setConfirming('rotate')}>
-                    <KeyRound /> Rotar secreto
+                    <KeyRound />
+                    {tr(' Rotar secreto', ' Rotate secret')}
                   </Button>
                   <Button variant="outline" onClick={() => setConfirming('disable')}>
-                    Desactivar webhook
+                    {tr('Desactivar webhook', 'Disable webhook')}
                   </Button>
                 </>
               ) : (
@@ -191,7 +221,7 @@ export function WebhookSection({ project }: { project: Project }) {
                   disabled={generate.isPending}
                 >
                   {generate.isPending ? <Loader2 className="animate-spin" /> : <KeyRound />}
-                  Generar secreto
+                  {tr('Generar secreto', 'Generate secret')}
                 </Button>
               )}
             </div>
@@ -200,7 +230,7 @@ export function WebhookSection({ project }: { project: Project }) {
 
           {info && info.deliveries.length > 0 && (
             <div className="space-y-1">
-              <p className="text-muted-foreground">Últimas entregas</p>
+              <p className="text-muted-foreground">{tr('Últimas entregas', 'Latest deliveries')}</p>
               <ul className="divide-y rounded-md border">
                 {info.deliveries.map((d) => (
                   <li
@@ -228,25 +258,36 @@ export function WebhookSection({ project }: { project: Project }) {
       <ConfirmDialog
         open={confirming === 'rotate'}
         onClose={() => setConfirming(null)}
-        title="¿Rotar el secreto del webhook?"
-        confirmLabel="Rotar secreto"
+        title={tr('¿Rotar el secreto del webhook?', 'Rotate the webhook secret?')}
+        confirmLabel={tr('Rotar secreto', 'Rotate secret')}
         action={generate}
         onConfirm={() => generate.mutate()}
       >
-        El secreto actual deja de valer al instante: los push a <code>{project.branch}</code> no se
-        desplegarán hasta que lo cambies en GitHub por el nuevo, que solo se enseña una vez.
+        {tr(
+          'El secreto actual deja de valer al instante: los push a ',
+          'The current secret stops working immediately: pushes to ',
+        )}
+        <code>{project.branch}</code>
+        {tr(
+          ' no se desplegarán hasta que lo cambies en GitHub por el nuevo, que solo se enseña una vez.',
+          ' will not be deployed until you replace it on GitHub with the new one, which is only shown once.',
+        )}
       </ConfirmDialog>
       <ConfirmDialog
         open={confirming === 'disable'}
         onClose={() => setConfirming(null)}
-        title="¿Desactivar el webhook?"
-        confirmLabel="Desactivar webhook"
+        title={tr('¿Desactivar el webhook?', 'Disable the webhook?')}
+        confirmLabel={tr('Desactivar webhook', 'Disable webhook')}
         destructive
         action={disable}
         onConfirm={() => disable.mutate()}
       >
-        Se borra el secreto y los push a <code>{project.branch}</code> dejarán de desplegarse.
-        GitHub recibirá un error 401 en cada entrega: borra también el webhook allí.
+        {tr('Se borra el secreto y los push a ', 'The secret is deleted and pushes to ')}
+        <code>{project.branch}</code>
+        {tr(
+          ' dejarán de desplegarse. GitHub recibirá un error 401 en cada entrega: borra también el webhook allí.',
+          ' will stop deploying. GitHub will get a 401 error on every delivery: delete the webhook there too.',
+        )}
       </ConfirmDialog>
     </section>
   );

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,12 +31,12 @@ import { formatBytes, formatDate } from '@/lib/format';
 // errores y borrados, no de perder la máquina.
 
 export const BACKUP_KIND_LABELS: Record<BackupKind, string> = {
-  scheduled: 'Diaria',
-  manual: 'Manual',
-  pre_restore: 'Antes de restaurar',
-  pre_import: 'Antes de importar',
-  pre_upgrade: 'Antes de actualizar',
-  final: 'Final',
+  scheduled: tr('Diaria', 'Daily'),
+  manual: tr('Manual', 'Manual'),
+  pre_restore: tr('Antes de restaurar', 'Before restore'),
+  pre_import: tr('Antes de importar', 'Before import'),
+  pre_upgrade: tr('Antes de actualizar', 'Before upgrade'),
+  final: tr('Final', 'Final'),
 };
 
 // db = null: el proyecto no tiene BD (o ya no). Sus copias se siguen viendo y descargando: justo después de
@@ -93,7 +94,11 @@ export function DatabaseBackups({
   const list = backups.data ?? [];
   // Un proyecto que nunca ha tenido BD: no hay nada que contar.
   if (!db && list.length === 0) {
-    return <QueryError query={backups}>No se pudieron cargar las copias de seguridad: </QueryError>;
+    return (
+      <QueryError query={backups}>
+        {tr('No se pudieron cargar las copias de seguridad: ', 'Could not load the backups: ')}
+      </QueryError>
+    );
   }
 
   return (
@@ -101,20 +106,25 @@ export function DatabaseBackups({
       {ready && db.upgradeAvailable && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-sky-500/40 p-2">
           <ArrowUpCircle className="size-4 text-sky-600" />
-          <span>Hay una versión menor nueva de PostgreSQL. Se actualiza con una copia previa.</span>
+          <span>
+            {tr(
+              'Hay una versión menor nueva de PostgreSQL. Se actualiza con una copia previa.',
+              'A new minor version of PostgreSQL is available. It is upgraded after making a backup.',
+            )}
+          </span>
           <Button
             size="sm"
             variant="outline"
             disabled={busy}
             onClick={() => setConfirmUpgrade(true)}
           >
-            Actualizar
+            {tr('Actualizar', 'Upgrade')}
           </Button>
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Copias de seguridad</h3>
+        <h3 className="font-medium">{tr('Copias de seguridad', 'Backups')}</h3>
         {ready && (
           <Button
             size="sm"
@@ -123,26 +133,40 @@ export function DatabaseBackups({
             onClick={() => backupNow.mutate()}
           >
             {backupNow.isPending ? <Loader2 className="animate-spin" /> : <HardDriveDownload />}{' '}
-            Copia ahora
+            {tr('Copia ahora', 'Back up now')}
           </Button>
         )}
       </div>
       <p className="text-muted-foreground text-xs">
         {db
-          ? 'Diaria a las 03:00 (hora de Madrid); se guardan las 7 últimas. Las manuales, hasta que las borres. Están en el mismo disco que la BD.'
-          : 'Son de la base de datos que tuvo este proyecto. Crea una base de datos para restaurar una copia.'}
+          ? tr(
+              'Diaria a las 03:00 (hora de Madrid); se guardan las 7 últimas. Las manuales, hasta que las borres. Están en el mismo disco que la BD.',
+              'Daily at 03:00 (Madrid time); the last 7 are kept. Manual ones stay until you delete them. They are on the same disk as the database.',
+            )
+          : tr(
+              'Son de la base de datos que tuvo este proyecto. Crea una base de datos para restaurar una copia.',
+              'These belong to the database this project used to have. Create a database to restore a backup.',
+            )}
         {db?.status === 'failed' &&
-          ' Para restaurar una, la base de datos tiene que volver a estar en marcha.'}
+          tr(
+            ' Para restaurar una, la base de datos tiene que volver a estar en marcha.',
+            ' To restore one, the database has to be running again.',
+          )}
       </p>
       <ErrorText error={backupNow.error} />
       {backups.isPending && (
         <p className="text-muted-foreground flex items-center gap-2 text-xs">
-          <Loader2 className="size-3 animate-spin" /> Cargando copias…
+          <Loader2 className="size-3 animate-spin" />
+          {tr(' Cargando copias…', ' Loading backups…')}
         </p>
       )}
-      <QueryError query={backups}>No se pudieron cargar las copias de seguridad: </QueryError>
+      <QueryError query={backups}>
+        {tr('No se pudieron cargar las copias de seguridad: ', 'Could not load the backups: ')}
+      </QueryError>
       {backups.data?.length === 0 && (
-        <p className="text-muted-foreground text-xs">Todavía no hay copias.</p>
+        <p className="text-muted-foreground text-xs">
+          {tr('Todavía no hay copias.', 'No backups yet.')}
+        </p>
       )}
       {list.length > 0 && (
         <ul className="divide-y rounded-md border text-xs">
@@ -157,16 +181,24 @@ export function DatabaseBackups({
                 {b.status === 'ok' && (
                   <span className="text-muted-foreground">
                     {formatBytes(b.sizeBytes)}
-                    {b.expiresAt && ` · caduca el ${formatDate(b.expiresAt)}`}
+                    {b.expiresAt &&
+                      tr(
+                        ` · caduca el ${formatDate(b.expiresAt)}`,
+                        ` · expires on ${formatDate(b.expiresAt)}`,
+                      )}
                   </span>
                 )}
                 {(b.status === 'queued' || b.status === 'running') && (
                   <span className="text-muted-foreground flex items-center gap-1">
-                    <Loader2 className="size-3 animate-spin" /> en curso
+                    <Loader2 className="size-3 animate-spin" />
+                    {tr(' en curso', ' in progress')}
                   </span>
                 )}
                 {b.status === 'failed' && (
-                  <span className="text-destructive min-w-0 break-words">Fallida: {b.error}</span>
+                  <span className="text-destructive min-w-0 break-words">
+                    {tr('Fallida: ', 'Failed: ')}
+                    {b.error}
+                  </span>
                 )}
               </span>
               <span className="flex flex-wrap gap-1">
@@ -177,9 +209,13 @@ export function DatabaseBackups({
                     variant="ghost"
                     disabled={busy}
                     onClick={() => setRestoring(b)}
-                    aria-label={`Restaurar la copia del ${formatDate(b.createdAt)}`}
+                    aria-label={tr(
+                      `Restaurar la copia del ${formatDate(b.createdAt)}`,
+                      `Restore the backup from ${formatDate(b.createdAt)}`,
+                    )}
                   >
-                    <Undo2 /> Restaurar
+                    <Undo2 />
+                    {tr(' Restaurar', ' Restore')}
                   </Button>
                 )}
                 {(b.status === 'ok' || b.status === 'failed') && (
@@ -196,20 +232,22 @@ export function DatabaseBackups({
       <ConfirmDialog
         open={confirmUpgrade}
         onClose={() => setConfirmUpgrade(false)}
-        title="¿Actualizar PostgreSQL?"
-        confirmLabel="Actualizar"
+        title={tr('¿Actualizar PostgreSQL?', 'Upgrade PostgreSQL?')}
+        confirmLabel={tr('Actualizar', 'Upgrade')}
         action={upgrade}
         onConfirm={() => upgrade.mutate()}
       >
-        Primero se hace una copia y después se recrea el contenedor con la versión nueva. Durante
-        unos segundos la base de datos no responderá y la app puede dar errores.
+        {tr(
+          'Primero se hace una copia y después se recrea el contenedor con la versión nueva. Durante unos segundos la base de datos no responderá y la app puede dar errores.',
+          'A backup is made first and then the container is recreated with the new version. For a few seconds the database will not respond and the app may return errors.',
+        )}
       </ConfirmDialog>
 
       <ConfirmDialog
         open={restoring !== null}
         onClose={() => setRestoring(null)}
-        title="¿Restaurar esta copia?"
-        confirmLabel="Restaurar"
+        title={tr('¿Restaurar esta copia?', 'Restore this backup?')}
+        confirmLabel={tr('Restaurar', 'Restore')}
         destructive
         nameToType={project.name}
         action={restore}
@@ -217,9 +255,15 @@ export function DatabaseBackups({
           restoring && restore.mutate({ backupId: restoring.id, confirmName: typed })
         }
       >
-        Se reemplazan TODOS los datos actuales por los de la copia del{' '}
-        {restoring && formatDate(restoring.createdAt)}. Antes se hace una copia automática; si la
-        restauración falla, la base de datos se deja como estaba.
+        {tr(
+          'Se reemplazan TODOS los datos actuales por los de la copia del',
+          'ALL current data will be replaced with the data from the backup of',
+        )}{' '}
+        {restoring && formatDate(restoring.createdAt)}
+        {tr(
+          '. Antes se hace una copia automática; si la restauración falla, la base de datos se deja como estaba.',
+          '. An automatic backup is made first; if the restore fails, the database is left as it was.',
+        )}
       </ConfirmDialog>
 
       <DeleteBackupDialog
@@ -239,9 +283,13 @@ function DownloadLink({ backup }: { backup: DatabaseBackupInfo }) {
       <a
         href={api.databaseBackupDownloadUrl(backup.id)}
         download
-        aria-label={`Descargar la copia del ${formatDate(backup.createdAt)}`}
+        aria-label={tr(
+          `Descargar la copia del ${formatDate(backup.createdAt)}`,
+          `Download the backup from ${formatDate(backup.createdAt)}`,
+        )}
       >
-        <Download /> Descargar
+        <Download />
+        {tr(' Descargar', ' Download')}
       </a>
     </Button>
   );
@@ -254,7 +302,10 @@ function DeleteButton({ backup, onClick }: { backup: DatabaseBackupInfo; onClick
       variant="ghost"
       className="text-destructive"
       onClick={onClick}
-      aria-label={`Borrar la copia del ${formatDate(backup.createdAt)}`}
+      aria-label={tr(
+        `Borrar la copia del ${formatDate(backup.createdAt)}`,
+        `Delete the backup from ${formatDate(backup.createdAt)}`,
+      )}
     >
       <Trash2 />
     </Button>
@@ -281,8 +332,12 @@ function DeleteBackupDialog({
     <ConfirmDialog
       open={backup !== null}
       onClose={onClose}
-      title={failed ? '¿Quitar esta copia fallida?' : '¿Borrar esta copia de seguridad?'}
-      confirmLabel={failed ? 'Quitar' : 'Borrar copia'}
+      title={
+        failed
+          ? tr('¿Quitar esta copia fallida?', 'Remove this failed backup?')
+          : tr('¿Borrar esta copia de seguridad?', 'Delete this backup?')
+      }
+      confirmLabel={failed ? tr('Quitar', 'Remove') : tr('Borrar copia', 'Delete backup')}
       destructive
       nameToType={lastResort && !failed ? backup?.projectName : undefined}
       action={action}
@@ -292,14 +347,25 @@ function DeleteBackupDialog({
         <>
           <p>
             {BACKUP_KIND_LABELS[backup.kind]} · {formatDate(backup.createdAt)}
-            {!failed && ` · ${formatBytes(backup.sizeBytes)}`} · proyecto{' '}
-            <code>{backup.projectName}</code>
+            {!failed && ` · ${formatBytes(backup.sizeBytes)}`}
+            {tr(' · proyecto', ' · project')} <code>{backup.projectName}</code>
           </p>
           <p>
             {failed
-              ? 'No contiene datos: solo desaparece de la lista.'
-              : 'Se borra para siempre: no se podrá descargar ni restaurar.'}
-            {lastResort && !failed && ' Puede ser la única copia que queda de esos datos.'}
+              ? tr(
+                  'No contiene datos: solo desaparece de la lista.',
+                  'It holds no data: it just disappears from the list.',
+                )
+              : tr(
+                  'Se borra para siempre: no se podrá descargar ni restaurar.',
+                  'It is deleted for good: you will not be able to download or restore it.',
+                )}
+            {lastResort &&
+              !failed &&
+              tr(
+                ' Puede ser la única copia que queda de esos datos.',
+                ' It may be the only remaining copy of that data.',
+              )}
           </p>
         </>
       )}
@@ -341,16 +407,28 @@ function ImportDump({
 
   return (
     <div className="space-y-2 rounded-md border p-2">
-      <h3 className="font-medium">Importar un dump</h3>
+      <h3 className="font-medium">{tr('Importar un dump', 'Import a dump')}</h3>
       <p id="dump-help" className="text-muted-foreground text-xs">
-        Reemplaza TODOS los datos actuales (se hace una copia antes). Solo vale el formato propio de{' '}
-        <code>pg_dump</code>, no un fichero SQL:{' '}
-        <code>pg_dump -Fc --no-owner --no-acl -d &lt;bd&gt; &gt; copia.dump</code>. Un dump de una
-        versión de PostgreSQL más nueva que la BD se rechaza. Tamaño máximo por defecto:{' '}
+        {tr(
+          'Reemplaza TODOS los datos actuales (se hace una copia antes). Solo vale el formato propio de',
+          'Replaces ALL current data (a backup is made first). Only the custom format of',
+        )}{' '}
+        <code>pg_dump</code>
+        {tr(', no un fichero SQL:', 'works, not a SQL file:')}{' '}
+        <code>
+          {tr(
+            'pg_dump -Fc --no-owner --no-acl -d <bd> > copia.dump',
+            'pg_dump -Fc --no-owner --no-acl -d <db> > backup.dump',
+          )}
+        </code>
+        {tr(
+          '. Un dump de una versión de PostgreSQL más nueva que la BD se rechaza. Tamaño máximo por defecto:',
+          '. A dump from a PostgreSQL version newer than the database is rejected. Default maximum size:',
+        )}{' '}
         {DEFAULT_IMPORT_MAX_MB} MB.
       </p>
       <div className="space-y-1">
-        <Label htmlFor="dump-file">Fichero del dump</Label>
+        <Label htmlFor="dump-file">{tr('Fichero del dump', 'Dump file')}</Label>
         <input
           id="dump-file"
           ref={input}
@@ -372,7 +450,9 @@ function ImportDump({
           <div className="space-y-1">
             <Label htmlFor="dump-confirm">
               <span>
-                Escribe <code>{project.name}</code> para confirmarlo
+                {tr('Escribe ', 'Type ')}
+                <code>{project.name}</code>
+                {tr(' para confirmarlo', ' to confirm')}
               </span>
             </Label>
             <Input
@@ -390,13 +470,23 @@ function ImportDump({
             disabled={disabled || upload.isPending || typed !== project.name}
             onClick={() => upload.mutate(file)}
           >
-            {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />} Importar (
+            {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />}
+            {tr(' Importar (', ' Import (')}
             {formatBytes(file.size)})
           </Button>
           {upload.isPending && (
             <div className="flex w-full items-center gap-2 text-xs">
-              <progress max={100} value={percent} aria-label="Subida del dump" />
-              {percent < 100 ? `Subiendo: ${percent} %. No cierres esta página.` : 'Comprobando…'}
+              <progress
+                max={100}
+                value={percent}
+                aria-label={tr('Subida del dump', 'Dump upload')}
+              />
+              {percent < 100
+                ? tr(
+                    `Subiendo: ${percent} %. No cierres esta página.`,
+                    `Uploading: ${percent}%. Do not close this page.`,
+                  )
+                : tr('Comprobando…', 'Checking…')}
             </div>
           )}
         </div>
@@ -435,22 +525,37 @@ export function OrphanBackups() {
   if (list.length === 0) {
     return (
       <QueryError query={orphans}>
-        No se pudieron cargar las copias de proyectos borrados:{' '}
+        {tr(
+          'No se pudieron cargar las copias de proyectos borrados:',
+          'Could not load the backups of deleted projects:',
+        )}{' '}
       </QueryError>
     );
   }
   return (
     <section className="space-y-2">
-      <h2 className="text-lg font-medium">Copias de bases de datos de proyectos borrados</h2>
+      <h2 className="text-lg font-medium">
+        {tr(
+          'Copias de bases de datos de proyectos borrados',
+          'Database backups of deleted projects',
+        )}
+      </h2>
       <p className="text-muted-foreground text-xs">
-        Se conservan 30 días desde que se borró el proyecto.
+        {tr(
+          'Se conservan 30 días desde que se borró el proyecto.',
+          'They are kept for 30 days after the project is deleted.',
+        )}
       </p>
       <ul className="divide-y rounded-md border text-sm">
         {list.map((b) => (
           <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <span className="min-w-0 break-words">
               <code>{b.projectName}</code> — {formatDate(b.createdAt)} · {formatBytes(b.sizeBytes)}
-              {b.expiresAt && ` · caduca el ${formatDate(b.expiresAt)}`}
+              {b.expiresAt &&
+                tr(
+                  ` · caduca el ${formatDate(b.expiresAt)}`,
+                  ` · expires on ${formatDate(b.expiresAt)}`,
+                )}
             </span>
             <span className="flex gap-1">
               <DownloadLink backup={b} />

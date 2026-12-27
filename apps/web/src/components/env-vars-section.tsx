@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -13,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  BUILD_VISIBILITY_WARNING,
+  buildVisibilityWarning,
   envVarNameIssue,
   envVarWarnings,
   suggestedScope,
@@ -40,8 +41,8 @@ import { formatDate } from '@/lib/format';
 // deploy nuevo si cambiaron variables de build.
 
 const SCOPE_LABELS: Record<EnvVarScope, string> = {
-  runtime: 'runtime (secreto)',
-  build: 'build (pública)',
+  runtime: tr('runtime (secreto)', 'runtime (secret)'),
+  build: tr('build (pública)', 'build (public)'),
 };
 
 function ScopeBadge({ scope }: { scope: EnvVarScope }) {
@@ -177,21 +178,32 @@ export function EnvVarsSection({
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-medium">
-        <KeyRound className="size-4" /> Variables de entorno
+        <KeyRound className="size-4" />
+        {tr(' Variables de entorno', ' Environment variables')}
       </h2>
 
       {data && (data.pending.runtime || data.pending.build) && (
         <Card className="border-amber-500/50">
           <CardContent className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
-              Hay <strong>cambios sin aplicar</strong>:{' '}
+              {tr('Hay ', 'There are ')}
+              <strong>{tr('cambios sin aplicar', 'unapplied changes')}</strong>:{' '}
               {data.pending.build
-                ? 'cambiaron variables de build, que van grabadas en la imagen: hace falta un deploy nuevo.'
-                : 'la versión en marcha usa las variables anteriores.'}
+                ? tr(
+                    'cambiaron variables de build, que van grabadas en la imagen: hace falta un deploy nuevo.',
+                    'build variables changed, and they are baked into the image: a new deploy is needed.',
+                  )
+                : tr(
+                    'la versión en marcha usa las variables anteriores.',
+                    'the running version is using the previous variables.',
+                  )}
             </span>
             {deploying ? (
               <span className="text-muted-foreground">
-                Hay un deploy en curso: podrás aplicarlos cuando termine.
+                {tr(
+                  'Hay un deploy en curso: podrás aplicarlos cuando termine.',
+                  'There is a deploy in progress: you can apply them when it finishes.',
+                )}
               </span>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -203,14 +215,17 @@ export function EnvVarsSection({
                     disabled={apply.isPending}
                   >
                     {apply.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                    Aplicar (misma imagen,{' '}
-                    {project.deployStrategy === 'recreate' ? 'corte breve' : 'sin corte'})
+                    {tr('Aplicar (misma imagen,', 'Apply (same image,')}{' '}
+                    {project.deployStrategy === 'recreate'
+                      ? tr('corte breve', 'short downtime')
+                      : tr('sin corte', 'no downtime')}
+                    )
                   </Button>
                 )}
                 {data.pending.build && (
                   <Button size="sm" onClick={() => redeploy.mutate()} disabled={redeploy.isPending}>
                     {redeploy.isPending && <Loader2 className="animate-spin" />}
-                    Desplegar de nuevo
+                    {tr('Desplegar de nuevo', 'Deploy again')}
                   </Button>
                 )}
               </div>
@@ -224,13 +239,16 @@ export function EnvVarsSection({
         <CardContent className="space-y-4 py-4 text-sm">
           {env.isPending && (
             <div className="text-muted-foreground flex items-center gap-2">
-              <Loader2 className="size-4 animate-spin" /> Cargando variables…
+              <Loader2 className="size-4 animate-spin" />
+              {tr(' Cargando variables…', ' Loading variables…')}
             </div>
           )}
           <QueryError query={env} />
 
           {data && data.vars.length === 0 && !form && (
-            <p className="text-muted-foreground">Este proyecto no tiene variables.</p>
+            <p className="text-muted-foreground">
+              {tr('Este proyecto no tiene variables.', 'This project has no variables.')}
+            </p>
           )}
           {data && data.vars.length > 0 && (
             <ul className="divide-y rounded-md border">
@@ -243,7 +261,9 @@ export function EnvVarsSection({
                       {v.scope === 'build' ? (
                         <code className="text-muted-foreground break-all">{v.value ?? '—'}</code>
                       ) : (
-                        <span className="text-muted-foreground">•••••• guardada</span>
+                        <span className="text-muted-foreground">
+                          {tr('•••••• guardada', '•••••• saved')}
+                        </span>
                       )}
                     </div>
                     <div className="flex items-center gap-1">
@@ -269,7 +289,7 @@ export function EnvVarsSection({
                       <Button
                         variant="ghost"
                         size="sm"
-                        aria-label={`Borrar ${v.name}`}
+                        aria-label={tr(`Borrar ${v.name}`, `Delete ${v.name}`)}
                         onClick={() => setDeleting(v.name)}
                       >
                         <Trash2 />
@@ -295,7 +315,7 @@ export function EnvVarsSection({
               }}
             >
               <div className="space-y-1">
-                <Label htmlFor="env-name">Nombre</Label>
+                <Label htmlFor="env-name">{tr('Nombre', 'Name')}</Label>
                 <Input
                   id="env-name"
                   value={form.name}
@@ -319,7 +339,7 @@ export function EnvVarsSection({
               </div>
               <ScopePicker
                 name="env-scope"
-                legend="Ámbito"
+                legend={tr('Ámbito', 'Scope')}
                 value={form.scope}
                 onChange={(scope) => {
                   setForm({ ...form, scope, scopeChosen: true });
@@ -327,7 +347,7 @@ export function EnvVarsSection({
                 }}
               />
               <div className="space-y-1">
-                <Label htmlFor="env-value">Valor</Label>
+                <Label htmlFor="env-value">{tr('Valor', 'Value')}</Label>
                 <textarea
                   id="env-value"
                   className="border-input dark:bg-input/30 min-h-20 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
@@ -336,14 +356,17 @@ export function EnvVarsSection({
                   spellCheck={false}
                   placeholder={
                     form.editing
-                      ? `Déjalo vacío para conservar el valor actual${form.editing.scope === 'runtime' ? ' (no se puede mostrar)' : ''}`
+                      ? tr(
+                          `Déjalo vacío para conservar el valor actual${form.editing.scope === 'runtime' ? tr(' (no se puede mostrar)', ' (it cannot be shown)') : ''}`,
+                          `Leave it empty to keep the current value${form.editing.scope === 'runtime' ? tr(' (no se puede mostrar)', ' (it cannot be shown)') : ''}`,
+                        )
                       : ''
                   }
                   onChange={(event) => setForm({ ...form, value: event.target.value })}
                 />
               </div>
               {form.scope === 'build' && (
-                <p className="text-muted-foreground text-xs">{BUILD_VISIBILITY_WARNING}</p>
+                <p className="text-muted-foreground text-xs">{buildVisibilityWarning()}</p>
               )}
               {warnings.map((w) => (
                 <p
@@ -360,14 +383,17 @@ export function EnvVarsSection({
                     checked={confirmed}
                     onChange={(event) => setConfirmed(event.target.checked)}
                   />
-                  Entiendo que este valor será público
+                  {tr(
+                    'Entiendo que este valor será público',
+                    'I understand this value will be public',
+                  )}
                 </label>
               )}
               <ErrorText error={save.error} />
               <div className="flex gap-2">
                 <Button type="submit" size="sm" disabled={!canSave || save.isPending}>
                   {save.isPending && <Loader2 className="animate-spin" />}
-                  Guardar
+                  {tr('Guardar', 'Save')}
                 </Button>
                 <Button
                   type="button"
@@ -376,7 +402,7 @@ export function EnvVarsSection({
                   onClick={() => setForm(null)}
                   disabled={save.isPending}
                 >
-                  Cancelar
+                  {tr('Cancelar', 'Cancel')}
                 </Button>
               </div>
             </form>
@@ -407,21 +433,30 @@ export function EnvVarsSection({
                   })
                 }
               >
-                <Plus /> Añadir variable
+                <Plus />
+                {tr(' Añadir variable', ' Add variable')}
               </Button>
               <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
-                <FileUp /> Importar .env
+                <FileUp />
+                {tr(' Importar .env', ' Import .env')}
               </Button>
             </div>
           )}
           <div className="text-muted-foreground flex items-start gap-2 rounded-md border border-dashed p-3 text-xs">
             <Database className="mt-0.5 size-3.5 shrink-0" />
             <p>
-              <strong>Bases de datos:</strong> la red de la app está aislada de las demás y sale a
-              Internet. Una base de datos externa (Neon, Supabase, RDS…) funciona poniendo{' '}
-              <code>DATABASE_URL</code> como variable <em>runtime</em>. Para tener una en este
-              servidor, créala más abajo, en «Base de datos»: a otra que ya haya en él, las apps
-              solo llegan si publica un puerto.
+              <strong>{tr('Bases de datos:', 'Databases:')}</strong>
+              {tr(
+                ' la red de la app está aislada de las demás y sale a Internet. Una base de datos externa (Neon, Supabase, RDS…) funciona poniendo',
+                " the app's network is isolated from the others and has Internet access. An external database (Neon, Supabase, RDS…) works by setting",
+              )}{' '}
+              <code>DATABASE_URL</code>
+              {tr(' como variable ', ' as a ')}
+              <em>runtime</em>
+              {tr(
+                '. Para tener una en este servidor, créala más abajo, en «Base de datos»: a otra que ya haya en él, las apps solo llegan si publica un puerto.',
+                ' variable. To have one on this server, create it below, under «Database»: apps can only reach another one already on it if it publishes a port.',
+              )}
             </p>
           </div>
         </CardContent>
@@ -430,13 +465,16 @@ export function EnvVarsSection({
       <ConfirmDialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
-        title={`¿Borrar la variable ${deleting}?`}
-        confirmLabel="Borrar"
+        title={tr(`¿Borrar la variable ${deleting}?`, `Delete the variable ${deleting}?`)}
+        confirmLabel={tr('Borrar', 'Delete')}
         destructive
         action={remove}
         onConfirm={() => deleting && remove.mutate(deleting)}
       >
-        La app dejará de recibirla cuando se apliquen los cambios. Su valor no se puede recuperar.
+        {tr(
+          'La app dejará de recibirla cuando se apliquen los cambios. Su valor no se puede recuperar.',
+          'The app will stop receiving it once the changes are applied. Its value cannot be recovered.',
+        )}
       </ConfirmDialog>
     </section>
   );
@@ -470,7 +508,9 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
 
   return (
     <div className="space-y-3 rounded-md border p-3">
-      <Label htmlFor="env-import">Pega el contenido de un .env</Label>
+      <Label htmlFor="env-import">
+        {tr('Pega el contenido de un .env', 'Paste the contents of a .env file')}
+      </Label>
       <textarea
         id="env-import"
         className="border-input dark:bg-input/30 min-h-32 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
@@ -484,23 +524,30 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
         }}
       />
       <p className="text-muted-foreground text-xs">
-        No se expanden referencias como{' '}
+        {tr('No se expanden referencias como', 'References such as')}{' '}
         <code>
-          ${'{'}OTRA{'}'}
+          ${'{'}
+          {tr('OTRA', 'OTHER')}
+          {'}'}
         </code>
-        . Las variables que ya existan se sobrescriben.
+        {tr(
+          '. Las variables que ya existan se sobrescriben.',
+          'are not expanded. Existing variables are overwritten.',
+        )}
       </p>
 
       {preview && (
         <div className="space-y-2">
           {preview.errors.map((e) => (
             <p key={e.line} className="text-destructive text-xs">
-              Línea {e.line}: {e.message}
+              {tr('Línea ', 'Line ')}
+              {e.line}: {e.message}
             </p>
           ))}
           {preview.duplicates.length > 0 && (
             <p className="text-xs text-amber-800 dark:text-amber-300">
-              Repetidas (se usa la última): {preview.duplicates.join(', ')}
+              {tr('Repetidas (se usa la última): ', 'Repeated (the last one is used): ')}
+              {preview.duplicates.join(', ')}
             </p>
           )}
           <ul className="divide-y rounded-md border">
@@ -509,11 +556,13 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex min-w-0 flex-wrap items-center gap-2">
                     <code className="break-all">{e.name}</code>
-                    {e.exists && <Badge variant="outline">se sobrescribe</Badge>}
+                    {e.exists && (
+                      <Badge variant="outline">{tr('se sobrescribe', 'will be overwritten')}</Badge>
+                    )}
                   </span>
                   <ScopePicker
                     name={`scope-${e.name}`}
-                    legend={`Ámbito de ${e.name}`}
+                    legend={tr(`Ámbito de ${e.name}`, `Scope of ${e.name}`)}
                     hideLegend
                     value={e.scope}
                     onChange={(scope) => {
@@ -539,7 +588,10 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              Entiendo que las variables de build marcadas serán públicas
+              {tr(
+                'Entiendo que las variables de build marcadas serán públicas',
+                'I understand the selected build variables will be public',
+              )}
             </label>
           )}
         </div>
@@ -553,7 +605,7 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
           disabled={content.trim() === '' || check.isPending}
         >
           {check.isPending && <Loader2 className="animate-spin" />}
-          Vista previa
+          {tr('Vista previa', 'Preview')}
         </Button>
         {preview && (
           <Button
@@ -562,11 +614,13 @@ function ImportPanel({ projectId, onDone }: { projectId: string; onDone: () => v
             disabled={blocking || (needsConfirm && !confirmed) || commit.isPending}
           >
             {commit.isPending && <Loader2 className="animate-spin" />}
-            Importar {preview.entries.length} variables
+            {tr('Importar ', 'Import ')}
+            {preview.entries.length}
+            {tr(' variables', ' variables')}
           </Button>
         )}
         <Button variant="ghost" size="sm" onClick={onDone} disabled={commit.isPending}>
-          Cancelar
+          {tr('Cancelar', 'Cancel')}
         </Button>
       </div>
       <ErrorText error={check.error ?? commit.error} />

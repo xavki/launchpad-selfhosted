@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { randomBytes } from 'node:crypto';
 import { Writable, type Duplex, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -58,7 +59,10 @@ async function* stdoutOf(stream: AsyncIterable<Buffer>, onStderr: (chunk: Buffer
       else yield payload;
     }
   }
-  if (pending.length > 0) throw new Error('La salida de Docker se ha cortado a medias');
+  if (pending.length > 0)
+    throw new Error(
+      tr('La salida de Docker se ha cortado a medias', 'The Docker output was cut off halfway'),
+    );
 }
 
 // Exec SIN stdin. `pipeline` se encarga de lo que hacía falta para una copia de seguridad fiable: espera al
@@ -102,7 +106,12 @@ async function execPlain(
 }
 
 function timeoutError(timeoutMs: number, hint = ''): ExecTimeoutError {
-  return new ExecTimeoutError(`la orden no terminó en ${Math.round(timeoutMs / 1000)} s${hint}`);
+  return new ExecTimeoutError(
+    tr(
+      `la orden no terminó en ${Math.round(timeoutMs / 1000)} s${hint}`,
+      `the command did not finish within ${Math.round(timeoutMs / 1000)} s${hint}`,
+    ),
+  );
 }
 
 async function exitCode(exec: Docker.Exec, timeoutMs: number): Promise<number> {
@@ -120,8 +129,14 @@ async function exitCode(exec: Docker.Exec, timeoutMs: number): Promise<number> {
       // confundiría "Docker no ha dicho nada" con "el proceso ha fallado"). Se dice explícitamente.
       throw new Error(
         info.Running
-          ? `Docker no ha informado del código de salida a tiempo (el proceso sigue en marcha tras ${timeoutMs} ms)`
-          : 'Docker no ha informado del código de salida a tiempo (el proceso ha terminado pero el código no se ha asentado)',
+          ? tr(
+              `Docker no ha informado del código de salida a tiempo (el proceso sigue en marcha tras ${timeoutMs} ms)`,
+              `Docker did not report the exit code in time (the process is still running after ${timeoutMs} ms)`,
+            )
+          : tr(
+              'Docker no ha informado del código de salida a tiempo (el proceso ha terminado pero el código no se ha asentado)',
+              'Docker did not report the exit code in time (the process has finished but the code has not settled)',
+            ),
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -136,7 +151,13 @@ export async function execIn(
 ): Promise<ExecResult> {
   try {
     if (!opts.stdin) return await execPlain(docker, container, cmd, opts);
-    if (opts.stdout) throw new Error('execIn: stdin y stdout a la vez no están soportados');
+    if (opts.stdout)
+      throw new Error(
+        tr(
+          'execIn: stdin y stdout a la vez no están soportados',
+          'execIn: stdin and stdout at the same time are not supported',
+        ),
+      );
     return await execWithInput(docker, container, cmd, opts.stdin, opts.timeoutMs);
   } finally {
     // También si Docker no llega a lanzar la orden: nadie más cerraría esos ficheros.
@@ -175,7 +196,12 @@ async function execWithInput(
     timer = setTimeout(() => {
       stream.destroy();
       input.destroy();
-      reject(timeoutError(timeoutMs, ' (¿no consumió su entrada?)'));
+      reject(
+        timeoutError(
+          timeoutMs,
+          tr(' (¿no consumió su entrada?)', ' (did it not consume its input?)'),
+        ),
+      );
     }, timeoutMs);
   });
   try {

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,25 +30,48 @@ import { containerStateLabel, healthLabel } from '@/lib/labels';
 type Service = ServicesResponse['services'][number];
 
 const GROUPS: { group: ServiceGroup; title: string; hint: string }[] = [
-  { group: 'launchpad-app', title: 'Launchpad · apps', hint: 'Desplegadas por Launchpad' },
+  {
+    group: 'launchpad-app',
+    title: tr('Launchpad · apps', 'Launchpad · apps'),
+    hint: tr('Desplegadas por Launchpad', 'Deployed by Launchpad'),
+  },
   {
     group: 'launchpad-db',
-    title: 'Launchpad · bases de datos',
-    hint: 'PostgreSQL gestionado de cada proyecto (red interna, sin puertos publicados)',
+    title: tr('Launchpad · bases de datos', 'Launchpad · databases'),
+    hint: tr(
+      'PostgreSQL gestionado de cada proyecto (red interna, sin puertos publicados)',
+      'Managed PostgreSQL for each project (internal network, no published ports)',
+    ),
   },
   {
     group: 'platform',
-    title: 'Launchpad · plataforma',
-    hint: 'Reconocidos por su nombre (solo visual: no tienen ningún permiso especial)',
+    title: tr('Launchpad · plataforma', 'Launchpad · platform'),
+    hint: tr(
+      'Reconocidos por su nombre (solo visual: no tienen ningún permiso especial)',
+      'Recognised by name (visual only: they have no special permissions)',
+    ),
   },
-  { group: 'external', title: 'Ajenos a Launchpad', hint: 'Otros servicios de la máquina' },
+  {
+    group: 'external',
+    title: tr('Ajenos a Launchpad', 'Not part of Launchpad'),
+    hint: tr('Otros servicios de la máquina', 'Other services on the machine'),
+  },
 ];
 
 const WARNING_TEXT: Record<ServiceWarning, string> = {
-  'port-all-interfaces': 'Puerto publicado en todas las interfaces (accesible desde fuera)',
-  'docker-socket': 'Monta el socket de Docker (equivale a root en el host)',
-  privileged: 'Contenedor privilegiado',
-  'host-network': 'Usa la red del host (sin aislamiento de red)',
+  'port-all-interfaces': tr(
+    'Puerto publicado en todas las interfaces (accesible desde fuera)',
+    'Port published on all interfaces (reachable from outside)',
+  ),
+  'docker-socket': tr(
+    'Monta el socket de Docker (equivale a root en el host)',
+    'Mounts the Docker socket (equivalent to root on the host)',
+  ),
+  privileged: tr('Contenedor privilegiado', 'Privileged container'),
+  'host-network': tr(
+    'Usa la red del host (sin aislamiento de red)',
+    'Uses the host network (no network isolation)',
+  ),
 };
 
 function ServiceRow({
@@ -99,20 +123,22 @@ function ServiceRow({
               className="bg-amber-500/15 text-amber-800 dark:text-amber-300"
             >
               <AlertTriangle /> {service.warnings.length}
-              <span className="sr-only">avisos de seguridad</span>
+              <span className="sr-only">{tr('avisos de seguridad', 'security warnings')}</span>
             </Badge>
           )}
         </button>
         <span className="text-muted-foreground text-xs tabular-nums">
           {service.cpuPercent !== null ? `${formatPercent(service.cpuPercent)} CPU · ` : ''}
           {service.memoryBytes !== null ? `${formatBytes(service.memoryBytes)} RAM · ` : ''}
-          {service.restartCount} reinicios
+          {service.restartCount}
+          {tr(' reinicios', ' restarts')}
         </span>
       </div>
       {open && (
         <div className="space-y-2 pl-6 text-xs break-words">
           <p>
-            <span className="text-muted-foreground">Imagen:</span> <code>{service.image}</code>
+            <span className="text-muted-foreground">{tr('Imagen:', 'Image:')}</span>{' '}
+            <code>{service.image}</code>
             {service.composeProject && (
               <>
                 {' '}
@@ -122,15 +148,24 @@ function ServiceRow({
                 </code>
               </>
             )}{' '}
-            · <span className="text-muted-foreground">Disco:</span>{' '}
-            {formatBytes(service.sizeRwBytes)} propios / {formatBytes(service.sizeRootFsBytes)}{' '}
-            total
+            · <span className="text-muted-foreground">{tr('Disco:', 'Disk:')}</span>{' '}
+            {formatBytes(service.sizeRwBytes)}
+            {tr(' propios / ', ' own / ')}
+            {formatBytes(service.sizeRootFsBytes)} {tr('total', 'total')}
           </p>
           {service.oomKilled && (
-            <p className="text-destructive">Última salida por falta de memoria (OOM)</p>
+            <p className="text-destructive">
+              {tr(
+                'Última salida por falta de memoria (OOM)',
+                'Last exit due to running out of memory (OOM)',
+              )}
+            </p>
           )}
           {service.exitCode !== null && !running && (
-            <p className="text-muted-foreground">Código de salida: {service.exitCode}</p>
+            <p className="text-muted-foreground">
+              {tr('Código de salida: ', 'Exit code: ')}
+              {service.exitCode}
+            </p>
           )}
           {service.warnings.map((w) => (
             <p key={w} className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
@@ -138,9 +173,9 @@ function ServiceRow({
             </p>
           ))}
           <p>
-            <span className="text-muted-foreground">Puertos:</span>{' '}
+            <span className="text-muted-foreground">{tr('Puertos:', 'Ports:')}</span>{' '}
             {service.ports.length === 0
-              ? 'ninguno publicado'
+              ? tr('ninguno publicado', 'none published')
               : service.ports.map((p) => (
                   <code
                     key={`${p.hostIp}:${p.hostPort}/${p.protocol}`}
@@ -151,22 +186,26 @@ function ServiceRow({
                 ))}
           </p>
           <p>
-            <span className="text-muted-foreground">Redes:</span>{' '}
+            <span className="text-muted-foreground">{tr('Redes:', 'Networks:')}</span>{' '}
             {service.networks.join(', ') || '—'}
           </p>
           {service.mounts.length > 0 && (
             <p>
-              <span className="text-muted-foreground">Montajes (destino):</span>{' '}
+              <span className="text-muted-foreground">
+                {tr('Montajes (destino):', 'Mounts (destination):')}
+              </span>{' '}
               {service.mounts.map((m) => `${m.destination} (${m.type})`).join(', ')}
             </p>
           )}
           {service.group === 'launchpad-app' || service.group === 'launchpad-db' ? (
             <p className="text-muted-foreground">
-              Sus logs, con{' '}
-              {service.group === 'launchpad-db' ? 'la contraseña' : 'los valores de las variables'}{' '}
-              ocultos, están en la página del proyecto.{' '}
+              {tr('Sus logs, con', 'Its logs, with')}{' '}
+              {service.group === 'launchpad-db'
+                ? tr('la contraseña', 'the password')
+                : tr('los valores de las variables', 'variable values')}{' '}
+              {tr('ocultos, están en la página del proyecto.', 'hidden, are on the project page.')}{' '}
               <Link to="/" className="underline">
-                Ir a proyectos
+                {tr('Ir a proyectos', 'Go to projects')}
               </Link>
             </p>
           ) : service.logsEnabled ? (
@@ -174,7 +213,8 @@ function ServiceRow({
               <div className="flex flex-wrap gap-2">
                 {running && (
                   <Button variant="outline" size="sm" onClick={() => setShowLogs((v) => !v)}>
-                    <ScrollText /> {showLogs ? 'Ocultar logs' : 'Ver logs'}
+                    <ScrollText />{' '}
+                    {showLogs ? tr('Ocultar logs', 'Hide logs') : tr('Ver logs', 'View logs')}
                   </Button>
                 )}
                 <Button
@@ -183,24 +223,27 @@ function ServiceRow({
                   onClick={() => disable.mutate()}
                   disabled={disable.isPending}
                 >
-                  Desactivar logs
+                  {tr('Desactivar logs', 'Disable logs')}
                 </Button>
               </div>
               <ErrorText error={disable.error} />
               <p className="text-amber-800 dark:text-amber-300">
-                Sin ocultación: Launchpad no conoce los secretos de este contenedor.
+                {tr(
+                  'Sin ocultación: Launchpad no conoce los secretos de este contenedor.',
+                  "No redaction: Launchpad does not know this container's secrets.",
+                )}
               </p>
               {showLogs && running && (
                 <LiveLogViewer
                   url={api.serviceLogsUrl(service.name)}
-                  label={`Logs de ${service.name}`}
-                  hint="tal cual, sin ocultar nada"
+                  label={tr(`Logs de ${service.name}`, `Logs of ${service.name}`)}
+                  hint={tr('tal cual, sin ocultar nada', 'as they are, with nothing hidden')}
                 />
               )}
             </div>
           ) : (
             <Button variant="outline" size="sm" onClick={() => onEnableLogs(service.name)}>
-              Activar logs…
+              {tr('Activar logs…', 'Enable logs…')}
             </Button>
           )}
         </div>
@@ -233,34 +276,47 @@ export function ServicesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeading title="Servidor">
-        <Server className="size-5" /> Servidor
+      <PageHeading title={tr('Servidor', 'Server')}>
+        <Server className="size-5" />
+        {tr(' Servidor', ' Server')}
       </PageHeading>
       {services.isPending && (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Cargando…
+          <Loader2 className="size-4 animate-spin" />
+          {tr(' Cargando…', ' Loading…')}
         </p>
       )}
-      <QueryError query={services}>No se pudieron cargar los servicios: </QueryError>
+      <QueryError query={services}>
+        {tr('No se pudieron cargar los servicios: ', 'Could not load the services: ')}
+      </QueryError>
       {data && data.ts === null && (
         <p className="text-muted-foreground text-sm">
-          El worker aún no ha enviado datos (cada 15 s).
+          {tr(
+            'El worker aún no ha enviado datos (cada 15 s).',
+            'The worker has not sent data yet (every 15 s).',
+          )}
         </p>
       )}
 
       {host && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile title="CPU (carga media 1 min)" value={`${host.cpuApproxPercent.toFixed(0)} %`}>
-            <Note>{host.cpus} núcleos · aproximado</Note>
+          <Tile
+            title={tr('CPU (carga media 1 min)', 'CPU (1 min load average)')}
+            value={`${host.cpuApproxPercent.toFixed(0)} %`}
+          >
+            <Note>
+              {host.cpus}
+              {tr(' núcleos · aproximado', ' cores · approximate')}
+            </Note>
           </Tile>
           <Tile
-            title="Memoria"
+            title={tr('Memoria', 'Memory')}
             value={`${formatBytes(host.memoryTotalBytes - host.memoryFreeBytes)} / ${formatBytes(host.memoryTotalBytes)}`}
           >
-            <Note>aproximado</Note>
+            <Note>{tr('aproximado', 'approximate')}</Note>
           </Tile>
           <Tile
-            title="Disco"
+            title={tr('Disco', 'Disk')}
             value={
               host.diskTotalBytes
                 ? `${formatBytes(host.diskTotalBytes - (host.diskFreeBytes ?? 0))} / ${formatBytes(host.diskTotalBytes)}`
@@ -269,13 +325,20 @@ export function ServicesPage() {
           >
             <Note>
               {data?.disk
-                ? `Docker: imágenes ${formatBytes(data.disk.imagesBytes)}, volúmenes ${formatBytes(data.disk.volumesBytes)}, caché ${formatBytes(data.disk.buildCacheBytes)}`
+                ? tr(
+                    `Docker: imágenes ${formatBytes(data.disk.imagesBytes)}, volúmenes ${formatBytes(data.disk.volumesBytes)}, caché ${formatBytes(data.disk.buildCacheBytes)}`,
+                    `Docker: images ${formatBytes(data.disk.imagesBytes)}, volumes ${formatBytes(data.disk.volumesBytes)}, cache ${formatBytes(data.disk.buildCacheBytes)}`,
+                  )
                 : 'aproximado'}
             </Note>
           </Tile>
           <Tile title="Docker" value={host.dockerVersion}>
             <Note>
-              {host.containers} contenedores · {host.images} imágenes · {host.architecture}
+              {host.containers}
+              {tr(' contenedores · ', ' containers · ')}
+              {host.images}
+              {tr(' imágenes · ', ' images · ')}
+              {host.architecture}
             </Note>
           </Tile>
         </div>
@@ -285,7 +348,8 @@ export function ServicesPage() {
         <Card className="border-amber-500/50">
           <CardContent className="space-y-1 py-3 text-sm">
             <p className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300">
-              <AlertTriangle className="size-4" /> Avisos de seguridad
+              <AlertTriangle className="size-4" />
+              {tr(' Avisos de seguridad', ' Security warnings')}
             </p>
             {exposed.map((s) => (
               <p key={s.name} className="text-xs break-words">
@@ -316,15 +380,23 @@ export function ServicesPage() {
           );
         })}
 
-      <QueryError query={audit}>No se pudo cargar el registro de logs activados: </QueryError>
+      <QueryError query={audit}>
+        {tr(
+          'No se pudo cargar el registro de logs activados: ',
+          'Could not load the log of enabled logs: ',
+        )}
+      </QueryError>
       {audit.data && audit.data.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-lg font-medium">Registro de logs activados</h2>
+          <h2 className="text-lg font-medium">
+            {tr('Registro de logs activados', 'Record of enabled logs')}
+          </h2>
           <ul className="divide-y rounded-md border text-sm">
             {audit.data.map((a) => (
               <li key={a.id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
                 <span className="min-w-0 break-words">
-                  <code>{a.containerName}</code> — logs{' '}
+                  <code>{a.containerName}</code>
+                  {tr(' — logs', ' — logs of')}{' '}
                   {a.action === 'enabled' ? 'activados' : 'desactivados'}
                 </span>
                 <span className="text-muted-foreground text-xs">{formatDate(a.createdAt)}</span>
@@ -337,14 +409,15 @@ export function ServicesPage() {
       <ConfirmDialog
         open={confirming !== null}
         onClose={() => setConfirming(null)}
-        title={`¿Activar los logs de ${confirming}?`}
-        confirmLabel="Entiendo, activar"
+        title={tr(`¿Activar los logs de ${confirming}?`, `Enable the logs of ${confirming}?`)}
+        confirmLabel={tr('Entiendo, activar', 'I understand, enable')}
         action={enable}
         onConfirm={() => confirming && enable.mutate(confirming)}
       >
-        Launchpad no puede ocultar los secretos de este contenedor: no conoce sus variables. Lo que
-        imprima (contraseñas, tokens…) se verá tal cual en el panel. La activación queda registrada
-        y puedes desactivarla en cualquier momento.
+        {tr(
+          'Launchpad no puede ocultar los secretos de este contenedor: no conoce sus variables. Lo que imprima (contraseñas, tokens…) se verá tal cual en el panel. La activación queda registrada y puedes desactivarla en cualquier momento.',
+          "Launchpad cannot hide this container's secrets: it does not know its variables. Whatever it prints (passwords, tokens…) will be shown as is in the dashboard. Enabling them is recorded and you can disable them at any time.",
+        )}
       </ConfirmDialog>
     </div>
   );

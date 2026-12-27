@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { createDb } from '@launchpad/db';
 import { buildApp } from './app';
 import { createDeployQueue } from './deploy-queue';
@@ -22,10 +23,22 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 try {
   const removed = await removeStaleImports(db, env.IMPORTS_DIR);
-  if (removed > 0) app.log.info(`Borrados ${removed} dumps de subidas que no terminaron`);
+  if (removed > 0)
+    app.log.info(
+      tr(
+        `Borrados ${removed} dumps de subidas que no terminaron`,
+        `Deleted ${removed} dumps from uploads that never finished`,
+      ),
+    );
 } catch (error) {
   // No es motivo para no arrancar.
-  app.log.warn(error, 'no se pudieron borrar los dumps de subidas que no terminaron');
+  app.log.warn(
+    error,
+    tr(
+      'no se pudieron borrar los dumps de subidas que no terminaron',
+      'could not delete the dumps from uploads that never finished',
+    ),
+  );
 }
 
 try {

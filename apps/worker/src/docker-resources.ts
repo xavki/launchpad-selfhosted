@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { firstFreeSubnet } from './cidr';
 
@@ -83,16 +84,22 @@ export function assertOwned(
 ): void {
   const labels = actual.labels ?? {};
   const problems: string[] = [];
-  if (cleanName(actual.name) !== expected.name) problems.push('nombre distinto');
-  if (labels[LABELS.managed] !== 'true') problems.push('sin etiqueta launchpad.managed');
-  if (labels[LABELS.role] !== expected.role) problems.push('rol distinto');
-  if (labels[LABELS.project] !== expected.projectId) problems.push('pertenece a otro proyecto');
+  if (cleanName(actual.name) !== expected.name)
+    problems.push(tr('nombre distinto', 'different name'));
+  if (labels[LABELS.managed] !== 'true')
+    problems.push(tr('sin etiqueta launchpad.managed', 'no launchpad.managed label'));
+  if (labels[LABELS.role] !== expected.role) problems.push(tr('rol distinto', 'different role'));
+  if (labels[LABELS.project] !== expected.projectId)
+    problems.push(tr('pertenece a otro proyecto', 'belongs to another project'));
   if (expected.deploymentId !== undefined && labels[LABELS.deployment] !== expected.deploymentId) {
-    problems.push('pertenece a otro deploy');
+    problems.push(tr('pertenece a otro deploy', 'belongs to another deploy'));
   }
   if (problems.length > 0) {
     throw new OwnershipError(
-      `Recurso "${cleanName(actual.name)}" no gestionado por Launchpad para este proyecto (${problems.join(', ')}): no se toca`,
+      tr(
+        `Recurso "${cleanName(actual.name)}" no gestionado por Launchpad para este proyecto (${problems.join(', ')}): no se toca`,
+        `Resource "${cleanName(actual.name)}" is not managed by Launchpad for this project (${problems.join(', ')}): leaving it alone`,
+      ),
     );
   }
 }
@@ -179,7 +186,10 @@ export async function ensureProjectNetwork(
   const networks = await docker.listNetworks();
   const used = networks.flatMap((n) => (n.IPAM?.Config ?? []).map((c) => c.Subnet ?? ''));
   const subnet = firstFreeSubnet(subnetPool, used);
-  if (!subnet) throw new Error(`No quedan subredes libres en ${subnetPool}`);
+  if (!subnet)
+    throw new Error(
+      tr(`No quedan subredes libres en ${subnetPool}`, `No free subnets left in ${subnetPool}`),
+    );
   await docker.createNetwork({
     Name: name,
     Driver: 'bridge',
@@ -196,7 +206,8 @@ export async function ensureProjectNetwork(
 // Conecta Caddy a la red del proyecto (para llegar a sus contenedores por nombre). Idempotente.
 export async function connectToNetwork(docker: Docker, network: string, container: string) {
   const info = await inspectNetwork(docker, network);
-  if (!info) throw new Error(`La red ${network} no existe`);
+  if (!info)
+    throw new Error(tr(`La red ${network} no existe`, `Network ${network} does not exist`));
   const target = await docker.getContainer(container).inspect();
   if (info.Containers && target.Id in info.Containers) return;
   await docker.getNetwork(network).connect({ Container: target.Id });
@@ -234,7 +245,10 @@ export async function ensureDbNetwork(
   const networks = await docker.listNetworks();
   const used = networks.flatMap((n) => (n.IPAM?.Config ?? []).map((c) => c.Subnet ?? ''));
   const subnet = firstFreeSubnet(subnetPool, used);
-  if (!subnet) throw new Error(`No quedan subredes libres en ${subnetPool}`);
+  if (!subnet)
+    throw new Error(
+      tr(`No quedan subredes libres en ${subnetPool}`, `No free subnets left in ${subnetPool}`),
+    );
   await docker.createNetwork({
     Name: name,
     Driver: 'bridge',
@@ -259,7 +273,7 @@ export async function ensureDbNetwork(
 export async function connectToDbNetwork(docker: Docker, projectId: string, container: string) {
   const name = dbNetworkName(projectId);
   const info = await inspectNetwork(docker, name);
-  if (!info) throw new Error(`La red ${name} no existe`);
+  if (!info) throw new Error(tr(`La red ${name} no existe`, `Network ${name} does not exist`));
   assertOwned({ name: info.Name, labels: info.Labels }, { name, role: 'db-network', projectId });
   const target = await docker.getContainer(container).inspect();
   if (info.Containers && target.Id in info.Containers) return;

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { eq, isNotNull } from 'drizzle-orm';
 import { managedDatabase, project, projectEnvVar, type Db } from '@launchpad/db';
 import {
@@ -46,13 +47,23 @@ export interface RotationResult {
 function reencrypt(keys: Keyring, stored: string, aad: string, what: string): string | null {
   if (isEncryptedWith(keys.current, stored, aad)) return null;
   if (!keys.previous) {
-    throw new RotationError(`${what}: no está cifrado con MASTER_KEY y falta MASTER_KEY_PREVIOUS`);
+    throw new RotationError(
+      tr(
+        `${what}: no está cifrado con MASTER_KEY y falta MASTER_KEY_PREVIOUS`,
+        `${what}: not encrypted with MASTER_KEY and MASTER_KEY_PREVIOUS is missing`,
+      ),
+    );
   }
   let plaintext: string;
   try {
     plaintext = decrypt(keys.previous, stored, aad);
   } catch {
-    throw new RotationError(`${what}: no se puede descifrar con ninguna de las dos claves`);
+    throw new RotationError(
+      tr(
+        `${what}: no se puede descifrar con ninguna de las dos claves`,
+        `${what}: cannot be decrypted with either of the two keys`,
+      ),
+    );
   }
   return encrypt(keys.current, plaintext, aad);
 }
@@ -76,7 +87,7 @@ export async function rotateKeys(db: Db, keys: Keyring): Promise<RotationResult>
         keys,
         row.enc!,
         webhookSecretAad(row.id),
-        `Secreto del webhook del proyecto ${row.id}`,
+        tr(`Secreto del webhook del proyecto ${row.id}`, `Webhook secret of project ${row.id}`),
       );
       if (next === null) {
         result.webhookSecrets.alreadyCurrent++;
@@ -96,7 +107,7 @@ export async function rotateKeys(db: Db, keys: Keyring): Promise<RotationResult>
         keys,
         row.enc!,
         repoTokenAad(row.id),
-        `Token del repo del proyecto ${row.id}`,
+        tr(`Token del repo del proyecto ${row.id}`, `Repo token of project ${row.id}`),
       );
       if (next === null) {
         result.repoTokens.alreadyCurrent++;
@@ -112,7 +123,10 @@ export async function rotateKeys(db: Db, keys: Keyring): Promise<RotationResult>
         keys,
         row.valueEnc,
         envVarAad(row.projectId, row.scope, row.name),
-        `Variable ${row.name} del proyecto ${row.projectId}`,
+        tr(
+          `Variable ${row.name} del proyecto ${row.projectId}`,
+          `Variable ${row.name} of project ${row.projectId}`,
+        ),
       );
       if (next === null) {
         result.envVars.alreadyCurrent++;
@@ -132,7 +146,10 @@ export async function rotateKeys(db: Db, keys: Keyring): Promise<RotationResult>
         keys,
         row.appPasswordEnc,
         managedDbPasswordAad(row.projectId),
-        `Contraseña de la BD del proyecto ${row.projectId}`,
+        tr(
+          `Contraseña de la BD del proyecto ${row.projectId}`,
+          `Database password of project ${row.projectId}`,
+        ),
       );
       if (next === null) {
         result.databases.alreadyCurrent++;

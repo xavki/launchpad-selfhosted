@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, AlertTriangle, Bell, BellOff, Loader2, ScrollText } from 'lucide-react';
@@ -23,12 +24,12 @@ import { LiveLogViewer, Sparkline, Tile } from './live-logs';
 // Todo sale de la API, que lo lee de Redis: el panel nunca habla con Docker.
 
 export const ALERT_LABELS: Record<AlertKind, string> = {
-  deploy_failed: 'Deploy fallido',
-  container_down: 'Contenedor caído',
-  restart_loop: 'Reinicios repetidos',
-  test: 'Prueba',
-  db_down: 'Base de datos caída',
-  backup_failed: 'Copia de seguridad fallida',
+  deploy_failed: tr('Deploy fallido', 'Deploy failed'),
+  container_down: tr('Contenedor caído', 'Container down'),
+  restart_loop: tr('Reinicios repetidos', 'Repeated restarts'),
+  test: tr('Prueba', 'Test'),
+  db_down: tr('Base de datos caída', 'Database down'),
+  backup_failed: tr('Copia de seguridad fallida', 'Backup failed'),
 };
 
 // El worker toma una muestra cada pocos segundos: si la última es más vieja que esto, algo no va bien.
@@ -60,18 +61,27 @@ export function MonitoringSection({ project }: { project: Project }) {
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-medium">
-        <Activity className="size-4" /> Monitorización
+        <Activity className="size-4" />
+        {tr(' Monitorización', ' Monitoring')}
       </h2>
       <Card>
         <CardContent className="space-y-4 py-4 text-sm">
           {metrics.isPending && (
             <p className="text-muted-foreground flex items-center gap-2">
-              <Loader2 className="size-4 animate-spin" /> Cargando métricas…
+              <Loader2 className="size-4 animate-spin" />
+              {tr(' Cargando métricas…', ' Loading metrics…')}
             </p>
           )}
-          <QueryError query={metrics}>No se pudieron cargar las métricas: </QueryError>
+          <QueryError query={metrics}>
+            {tr('No se pudieron cargar las métricas: ', 'Could not load the metrics: ')}
+          </QueryError>
           {data && !data.running && (
-            <p className="text-muted-foreground">El proyecto no está en marcha: no hay métricas.</p>
+            <p className="text-muted-foreground">
+              {tr(
+                'El proyecto no está en marcha: no hay métricas.',
+                'The project is not running: there are no metrics.',
+              )}
+            </p>
           )}
 
           {data?.lastExit && (
@@ -82,7 +92,8 @@ export function MonitoringSection({ project }: { project: Project }) {
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <span>
                 <strong>
-                  Última caída ({formatDate(new Date(data.lastExit.ts).toISOString())}):
+                  {tr('Última caída (', 'Last crash (')}
+                  {formatDate(new Date(data.lastExit.ts).toISOString())}):
                 </strong>{' '}
                 {describeExit(data.lastExit)}.
               </span>
@@ -92,19 +103,22 @@ export function MonitoringSection({ project }: { project: Project }) {
           {data?.running && (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Tile
-                title="Salud"
+                title={tr('Salud', 'Health')}
                 value={
                   !latest
                     ? '—'
                     : // Solo si lo dice la muestra: las de un worker anterior no traen el campo.
                       latest.containerRunning === false
-                      ? 'Contenedor parado'
+                      ? tr('Contenedor parado', 'Container stopped')
                       : HEALTH_LABELS[latest.health]
                 }
               />
-              <Tile title="Reinicios" value={latest ? String(latest.restartCount) : '—'} />
               <Tile
-                title="CPU (100 % = un núcleo)"
+                title={tr('Reinicios', 'Restarts')}
+                value={latest ? String(latest.restartCount) : '—'}
+              />
+              <Tile
+                title={tr('CPU (100 % = un núcleo)', 'CPU (100% = one core)')}
                 value={latest ? formatPercent(latest.cpuPercent) : '—'}
               >
                 <Sparkline
@@ -114,7 +128,7 @@ export function MonitoringSection({ project }: { project: Project }) {
                 />
               </Tile>
               <Tile
-                title="Memoria"
+                title={tr('Memoria', 'Memory')}
                 value={
                   latest
                     ? `${formatBytes(latest.memoryBytes)} / ${formatBytes(latest.memoryLimitBytes)}`
@@ -122,7 +136,7 @@ export function MonitoringSection({ project }: { project: Project }) {
                 }
               >
                 <Sparkline
-                  label="Memoria"
+                  label={tr('Memoria', 'Memory')}
                   points={series.map((p) => ({ ts: p.ts, value: p.memoryBytes }))}
                   format={formatBytes}
                   {...(latest ? { max: latest.memoryLimitBytes } : {})}
@@ -136,15 +150,24 @@ export function MonitoringSection({ project }: { project: Project }) {
               className={`text-xs ${sampleAge > STALE_SAMPLE_MS ? 'text-amber-800 dark:text-amber-300' : 'text-muted-foreground'}`}
             >
               {sampleAge > STALE_SAMPLE_MS
-                ? `Sin datos nuevos desde hace ${formatElapsed(sampleAge)}: puede que el worker esté parado y esto ya no sea cierto.`
-                : `Actualizado hace ${formatElapsed(sampleAge)}`}
+                ? tr(
+                    `Sin datos nuevos desde hace ${formatElapsed(sampleAge)}: puede que el worker esté parado y esto ya no sea cierto.`,
+                    `No new data for ${formatElapsed(sampleAge)}: the worker may be stopped and this may no longer be true.`,
+                  )
+                : tr(
+                    `Actualizado hace ${formatElapsed(sampleAge)}`,
+                    `Updated ${formatElapsed(sampleAge)} ago`,
+                  )}
             </p>
           )}
 
           <div className="flex flex-wrap items-center gap-2">
             {data?.running && (
               <Button variant="outline" size="sm" onClick={() => setShowLogs((v) => !v)}>
-                <ScrollText /> {showLogs ? 'Ocultar logs' : 'Ver logs en directo'}
+                <ScrollText />{' '}
+                {showLogs
+                  ? tr('Ocultar logs', 'Hide logs')
+                  : tr('Ver logs en directo', 'View live logs')}
               </Button>
             )}
             <Button
@@ -154,24 +177,30 @@ export function MonitoringSection({ project }: { project: Project }) {
               onClick={() => toggleAlerts.mutate(!project.alertsEnabled)}
             >
               {project.alertsEnabled ? <BellOff /> : <Bell />}
-              {project.alertsEnabled ? 'Silenciar alertas' : 'Reactivar alertas'}
+              {project.alertsEnabled
+                ? tr('Silenciar alertas', 'Mute alerts')
+                : tr('Reactivar alertas', 'Unmute alerts')}
             </Button>
-            {!project.alertsEnabled && <Badge variant="secondary">Alertas silenciadas</Badge>}
+            {!project.alertsEnabled && (
+              <Badge variant="secondary">{tr('Alertas silenciadas', 'Alerts muted')}</Badge>
+            )}
           </div>
           <ErrorText error={toggleAlerts.error} />
 
           {showLogs && data?.running && (
             <LiveLogViewer
               url={api.appLogsUrl(project.id)}
-              label="Logs de la app"
-              hint="los valores de las variables se ocultan"
+              label={tr('Logs de la app', 'App logs')}
+              hint={tr('los valores de las variables se ocultan', 'variable values are hidden')}
             />
           )}
 
-          <QueryError query={alerts}>No se pudieron cargar las alertas: </QueryError>
+          <QueryError query={alerts}>
+            {tr('No se pudieron cargar las alertas: ', 'Could not load the alerts: ')}
+          </QueryError>
           {alerts.data && alerts.data.length > 0 && (
             <div className="space-y-1">
-              <p className="text-muted-foreground">Últimas alertas</p>
+              <p className="text-muted-foreground">{tr('Últimas alertas', 'Latest alerts')}</p>
               <ul className="divide-y rounded-md border">
                 {alerts.data.slice(0, 10).map((a) => (
                   <li key={a.id} className="space-y-0.5 px-3 py-2">
@@ -180,7 +209,7 @@ export function MonitoringSection({ project }: { project: Project }) {
                         <Badge variant="outline">{ALERT_LABELS[a.kind]}</Badge>
                         {!a.delivered && (
                           <span className="text-muted-foreground text-xs">
-                            no enviada a Discord
+                            {tr('no enviada a Discord', 'not sent to Discord')}
                           </span>
                         )}
                       </span>
@@ -192,7 +221,7 @@ export function MonitoringSection({ project }: { project: Project }) {
                       {a.message}{' '}
                       {a.deploymentId && (
                         <Link to={`/deployments/${a.deploymentId}`} className="underline">
-                          Ver el deploy
+                          {tr('Ver el deploy', 'View deploy')}
                         </Link>
                       )}
                     </p>

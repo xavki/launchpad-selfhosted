@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -128,7 +129,8 @@ export function ProjectPage() {
   if (project.isPending) {
     return (
       <div className="text-muted-foreground flex items-center justify-center gap-2 py-16">
-        <Loader2 className="animate-spin" /> Cargando proyecto…
+        <Loader2 className="animate-spin" />
+        {tr(' Cargando proyecto…', ' Loading project…')}
       </div>
     );
   }
@@ -150,7 +152,8 @@ export function ProjectPage() {
         to="/"
         className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
       >
-        <ArrowLeft className="size-4" /> Proyectos
+        <ArrowLeft className="size-4" />
+        {tr(' Proyectos', ' Projects')}
       </Link>
 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -189,13 +192,16 @@ export function ProjectPage() {
               <Globe className="size-3.5 shrink-0" />
               <span className="truncate">{p.subdomain}</span>
             </span>
-            <span>Puerto interno {p.port}</span>
+            <span>
+              {tr('Puerto interno ', 'Internal port ')}
+              {p.port}
+            </span>
             {(p.cpus !== null || p.memoryMb !== null || p.deployStrategy !== 'zero-downtime') && (
               <span className="flex items-center gap-1">
                 <SlidersHorizontal className="size-3.5 shrink-0" />
                 {[
                   p.cpus !== null && `CPU ${formatNumber(p.cpus)}`,
-                  p.memoryMb !== null && `RAM ${p.memoryMb} MB`,
+                  p.memoryMb !== null && tr(`RAM ${p.memoryMb} MB`, `RAM ${p.memoryMb} MB`),
                   p.deployStrategy !== 'zero-downtime' && STRATEGY_LABELS[p.deployStrategy],
                 ]
                   .filter(Boolean)
@@ -204,7 +210,8 @@ export function ProjectPage() {
             )}
             {(p.releaseTarget !== null || p.releaseCommand !== null) && (
               <span className="flex items-center gap-1">
-                <DatabaseZap className="size-3.5 shrink-0" /> Release antes de cambiar el tráfico
+                <DatabaseZap className="size-3.5 shrink-0" />
+                {tr(' Release antes de cambiar el tráfico', ' Release before switching traffic')}
                 {p.releaseTarget && <code>{p.releaseTarget}</code>}
               </span>
             )}
@@ -213,27 +220,32 @@ export function ProjectPage() {
         <div className="flex shrink-0 flex-col items-stretch gap-1 sm:items-end">
           <div className="flex flex-wrap gap-2 sm:justify-end">
             <Button variant="outline" onClick={() => setEditing(true)}>
-              <Pencil /> Editar
+              <Pencil />
+              {tr(' Editar', ' Edit')}
             </Button>
             {p.runtime === 'running' && !active && (
               <Button variant="outline" onClick={() => setConfirmStop(true)}>
-                <CircleStop /> Parar
+                <CircleStop />
+                {tr(' Parar', ' Stop')}
               </Button>
             )}
             {p.runtime === 'stopped' && !active && (
               <Button variant="outline" onClick={() => start.mutate()} disabled={start.isPending}>
-                {start.isPending ? <Loader2 className="animate-spin" /> : <Play />} Arrancar
+                {start.isPending ? <Loader2 className="animate-spin" /> : <Play />}
+                {tr(' Arrancar', ' Start')}
               </Button>
             )}
             {active ? (
               <Button asChild>
                 <Link to={`/deployments/${active.id}`}>
-                  <Loader2 className="animate-spin" /> Ver deploy en curso
+                  <Loader2 className="animate-spin" />
+                  {tr(' Ver deploy en curso', ' View deploy in progress')}
                 </Link>
               </Button>
             ) : (
               <Button onClick={() => deploy.mutate()} disabled={deploy.isPending}>
-                {deploy.isPending ? <Loader2 className="animate-spin" /> : <Rocket />} Desplegar
+                {deploy.isPending ? <Loader2 className="animate-spin" /> : <Rocket />}
+                {tr(' Desplegar', ' Deploy')}
               </Button>
             )}
           </div>
@@ -246,7 +258,8 @@ export function ProjectPage() {
           role="alert"
           className="border-destructive/40 bg-destructive/10 dark:text-destructive rounded-md border px-3 py-2 text-sm break-words text-red-700"
         >
-          No se pudo arrancar: {startError}
+          {tr('No se pudo arrancar: ', 'Could not start: ')}
+          {startError}
         </p>
       )}
 
@@ -254,8 +267,14 @@ export function ProjectPage() {
         <Card className="border-amber-500/50">
           <CardContent className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
-              Deploys automáticos <strong>pausados</strong> (por ejemplo, tras un rollback): los
-              pushes a <code>{p.branch}</code> no se despliegan.
+              {tr('Deploys automáticos ', 'Automatic deploys ')}
+              <strong>{tr('pausados', 'paused')}</strong>
+              {tr(
+                ' (por ejemplo, tras un rollback): los pushes a ',
+                ' (for example, after a rollback): pushes to ',
+              )}
+              <code>{p.branch}</code>
+              {tr(' no se despliegan.', ' are not deployed.')}
             </span>
             <Button
               variant="outline"
@@ -263,7 +282,7 @@ export function ProjectPage() {
               onClick={() => resumeAuto.mutate()}
               disabled={resumeAuto.isPending}
             >
-              Reanudar deploys automáticos
+              {tr('Reanudar deploys automáticos', 'Resume automatic deploys')}
             </Button>
             <ErrorText error={resumeAuto.error} className="w-full" />
           </CardContent>
@@ -274,8 +293,12 @@ export function ProjectPage() {
         <Card className="border-amber-500/50">
           <CardContent className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
-              Hay cambios de <strong>límites o estrategia</strong> que la versión en marcha todavía
-              no usa. «Aplicar» vuelve a arrancar la misma imagen con ellos (sin build ni release).
+              {tr('Hay cambios de ', 'There are changes to ')}
+              <strong>{tr('límites o estrategia', 'limits or strategy')}</strong>
+              {tr(
+                ' que la versión en marcha todavía no usa. «Aplicar» vuelve a arrancar la misma imagen con ellos (sin build ni release).',
+                ' that the running version does not use yet. «Apply» starts the same image again with them (no build or release).',
+              )}
             </span>
             <Button
               variant="outline"
@@ -283,7 +306,8 @@ export function ProjectPage() {
               onClick={() => applyConfig.mutate()}
               disabled={applyConfig.isPending}
             >
-              {applyConfig.isPending && <Loader2 className="animate-spin" />} Aplicar
+              {applyConfig.isPending && <Loader2 className="animate-spin" />}
+              {tr(' Aplicar', ' Apply')}
             </Button>
             <ErrorText error={applyConfig.error} className="w-full" />
           </CardContent>
@@ -294,20 +318,26 @@ export function ProjectPage() {
 
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-medium">
-          <History className="size-4" /> Historial de deploys
+          <History className="size-4" />
+          {tr(' Historial de deploys', ' Deploy history')}
         </h2>
 
         {deployments.isPending && (
           <div className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Cargando historial…
+            <Loader2 className="size-4 animate-spin" />
+            {tr(' Cargando historial…', ' Loading history…')}
           </div>
         )}
-        <QueryError query={deployments}>No se pudo cargar el historial: </QueryError>
+        <QueryError query={deployments}>
+          {tr('No se pudo cargar el historial: ', 'Could not load the history: ')}
+        </QueryError>
         {deployments.data?.length === 0 && (
           <Card className="border-dashed">
             <CardContent className="text-muted-foreground py-10 text-center text-sm">
-              Este proyecto aún no se ha desplegado. Pulsa «Desplegar» para construirlo y
-              publicarlo.
+              {tr(
+                'Este proyecto aún no se ha desplegado. Pulsa «Desplegar» para construirlo y publicarlo.',
+                'This project has not been deployed yet. Press «Deploy» to build and publish it.',
+              )}
             </CardContent>
           </Card>
         )}
@@ -346,45 +376,66 @@ export function ProjectPage() {
       <ConfirmDialog
         open={confirmStop}
         onClose={() => setConfirmStop(false)}
-        title={`¿Parar ${p.name}?`}
-        confirmLabel="Parar"
+        title={tr(`¿Parar ${p.name}?`, `Stop ${p.name}?`)}
+        confirmLabel={tr('Parar', 'Stop')}
         destructive
         action={stop}
         onConfirm={() => stop.mutate()}
       >
-        <strong className="break-all">{p.url}</strong> responderá con un error 503 hasta que lo
-        arranques o lo despliegues de nuevo. Mientras esté parado, los push tampoco lo despliegan.
+        <strong className="break-all">{p.url}</strong>
+        {tr(
+          ' responderá con un error 503 hasta que lo arranques o lo despliegues de nuevo. Mientras esté parado, los push tampoco lo despliegan.',
+          ' will return a 503 error until you start or deploy it again. While it is stopped, pushes do not deploy it either.',
+        )}
       </ConfirmDialog>
 
       <ConfirmDialog
         open={rollbackTarget !== null}
         onClose={() => setRollbackTarget(null)}
-        title="¿Volver a esta versión?"
-        confirmLabel="Volver a esta versión"
+        title={tr('¿Volver a esta versión?', 'Go back to this version?')}
+        confirmLabel={tr('Volver a esta versión', 'Go back to this version')}
         action={rollback}
         onConfirm={() => rollbackTarget && rollback.mutate(rollbackTarget.id)}
       >
         <p>
-          Se volverá a ejecutar la imagen de{' '}
+          {tr('Se volverá a ejecutar la imagen de', 'The image of')}{' '}
           <code>{rollbackTarget && versionName(rollbackTarget)}</code>{' '}
           {p.deployStrategy === 'recreate'
-            ? 'parando antes la versión actual (estrategia «recrear»: corte breve).'
-            : 'sin cortar la versión actual hasta que la anterior esté lista.'}{' '}
-          Los deploys automáticos se pausarán.
+            ? tr(
+                'parando antes la versión actual (estrategia «recrear»: corte breve).',
+                'will be run again, stopping the current version first («recreate» strategy: short downtime).',
+              )
+            : tr(
+                'sin cortar la versión actual hasta que la anterior esté lista.',
+                'will be run again, without cutting off the current version until the old one is ready.',
+              )}{' '}
+          {tr('Los deploys automáticos se pausarán.', 'Automatic deploys will be paused.')}
         </p>
         {p.hasDatabase && (
           <p>
-            <strong>La base de datos NO vuelve atrás:</strong> el código anterior funcionará con los
-            datos y el esquema actuales.
+            <strong>
+              {tr('La base de datos NO vuelve atrás:', 'The database does NOT go back:')}
+            </strong>
+            {tr(
+              ' el código anterior funcionará con los datos y el esquema actuales.',
+              ' the old code will work with the current data and schema.',
+            )}
           </p>
         )}
         {releases > 0 && (
           <p>
             <strong className="text-destructive">
-              Después de esta versión se ejecutaron {releases} release(s) (por ejemplo,
-              migraciones):
+              {tr('Después de esta versión se ejecutaron ', 'After this version, ')}
+              {releases}
+              {tr(
+                ' release(s) (por ejemplo, migraciones):',
+                ' release(s) were run (for example, migrations):',
+              )}
             </strong>{' '}
-            el rollback no las deshace y el código anterior puede no entender el esquema nuevo.
+            {tr(
+              'el rollback no las deshace y el código anterior puede no entender el esquema nuevo.',
+              'the rollback does not undo them and the old code may not understand the new schema.',
+            )}
           </p>
         )}
       </ConfirmDialog>
@@ -415,7 +466,7 @@ const TRIGGER_LABELS: Record<Deployment['trigger'], string> = {
   webhook: 'push',
   rollback: 'rollback',
   // Variables, límites, estrategia o contraseña de la BD, aplicados a la misma imagen.
-  env: 'configuración',
+  env: tr('configuración', 'configuration'),
 };
 
 function DeploymentRow({
@@ -471,7 +522,8 @@ function DeploymentRow({
           onClick={onRollback}
           aria-label={`Volver a ${versionName(d)}`}
         >
-          <Undo2 /> Volver
+          <Undo2 />
+          {tr(' Volver', ' Go back')}
         </Button>
       )}
     </li>

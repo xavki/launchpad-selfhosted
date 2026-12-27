@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Project } from '@launchpad/shared';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -30,15 +31,17 @@ export function DeleteProjectDialog({ project, onClose }: Props) {
     <ConfirmDialog
       open={project !== null}
       onClose={onClose}
-      title={`¿Borrar el proyecto ${project?.name}?`}
-      confirmLabel="Borrar"
+      title={tr(`¿Borrar el proyecto ${project?.name}?`, `Delete project ${project?.name}?`)}
+      confirmLabel={tr('Borrar', 'Delete')}
       destructive
       nameToType={askName ? project?.name : undefined}
       option={
         hasDatabase
           ? {
-              label:
+              label: tr(
                 'Hacer una copia final de la base de datos (se conserva 30 días). Si falla, sus datos no se borran.',
+                'Make a final backup of the database (kept for 30 days). If it fails, its data is not deleted.',
+              ),
               initial: true,
             }
           : undefined
@@ -54,16 +57,24 @@ export function DeleteProjectDialog({ project, onClose }: Props) {
     >
       {deployed && (
         <p>
-          <strong className="break-all">{project.url}</strong> dejará de responder.
+          <strong className="break-all">{project.url}</strong>
+          {tr(' dejará de responder.', ' will stop responding.')}
         </p>
       )}
       <p>
-        Se borran su configuración, sus variables de entorno, el webhook y el historial de deploys
-        con sus logs. No se puede deshacer.
+        {tr(
+          'Se borran su configuración, sus variables de entorno, el webhook y el historial de deploys con sus logs. No se puede deshacer.',
+          'Its configuration, environment variables, webhook and deploy history with its logs are deleted. This cannot be undone.',
+        )}
       </p>
       {hasDatabase && (
         <p>
-          <strong>También se borra su base de datos con todos sus datos.</strong>
+          <strong>
+            {tr(
+              'También se borra su base de datos con todos sus datos.',
+              'Its database is also deleted with all its data.',
+            )}
+          </strong>
         </p>
       )}
     </ConfirmDialog>

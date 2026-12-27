@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,11 @@ export function ThemeToggle() {
       variant="ghost"
       size="icon"
       onClick={toggle}
-      aria-label={dark ? 'Activar modo claro' : 'Activar modo oscuro'}
+      aria-label={
+        dark
+          ? tr('Activar modo claro', 'Switch to light mode')
+          : tr('Activar modo oscuro', 'Switch to dark mode')
+      }
     >
       {dark ? <Sun /> : <Moon />}
     </Button>

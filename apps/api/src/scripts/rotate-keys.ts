@@ -7,6 +7,7 @@
 //   4. Quitar MASTER_KEY_PREVIOUS de la API y del worker y reiniciar.
 //
 // Solo imprime cuántos secretos ha vuelto a cifrar; nunca un valor ni una clave.
+import { tr } from '@launchpad/shared';
 import { createDb } from '@launchpad/db';
 import { parseMasterKey } from '@launchpad/shared/crypto';
 import { rotateKeys, RotationError } from '../key-rotation';
@@ -17,15 +18,21 @@ function readKey(name: string): Buffer | null {
   try {
     return parseMasterKey(raw);
   } catch {
-    throw new Error(`${name} no es una clave válida (32 bytes en base64)`);
+    throw new Error(
+      tr(
+        `${name} no es una clave válida (32 bytes en base64)`,
+        `${name} is not a valid key (32 bytes in base64)`,
+      ),
+    );
   }
 }
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('Falta DATABASE_URL');
+  if (!databaseUrl) throw new Error(tr('Falta DATABASE_URL', 'DATABASE_URL is missing'));
   const current = readKey('MASTER_KEY');
-  if (!current) throw new Error('Falta MASTER_KEY (la clave NUEVA)');
+  if (!current)
+    throw new Error(tr('Falta MASTER_KEY (la clave NUEVA)', 'MASTER_KEY is missing (the NEW key)'));
   const previous = readKey('MASTER_KEY_PREVIOUS');
   if (!previous) {
     console.log('Sin MASTER_KEY_PREVIOUS: solo se comprueba que todo está cifrado con MASTER_KEY.');

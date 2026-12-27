@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Queue, type Job } from 'bullmq';
@@ -111,14 +112,27 @@ export function createDeployQueue(redisUrl: string): DeployQueue {
   // nadie lo pide y lo descarta. Por eso no se acepta nada más hasta saber en qué acaba: si entretanto se pidiera
   // otra restauración, el worker tomaría la primera por la segunda.
   async function send(add: () => Promise<Job>): Promise<void> {
-    if (unsettled > 0) throw new Error('La cola no responde: hay un envío anterior sin resolver');
+    if (unsettled > 0)
+      throw new Error(
+        tr(
+          'La cola no responde: hay un envío anterior sin resolver',
+          'The queue is not responding: a previous submission is still unresolved',
+        ),
+      );
     let expired = false;
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         expired = true;
         unsettled++;
-        reject(new Error(`Sin respuesta de la cola en ${ENQUEUE_TIMEOUT_MS} ms`));
+        reject(
+          new Error(
+            tr(
+              `Sin respuesta de la cola en ${ENQUEUE_TIMEOUT_MS} ms`,
+              `No response from the queue after ${ENQUEUE_TIMEOUT_MS} ms`,
+            ),
+          ),
+        );
       }, ENQUEUE_TIMEOUT_MS);
     });
     const added = add();

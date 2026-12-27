@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type Docker from 'dockerode';
@@ -82,17 +83,30 @@ export async function loadManagedDb(db: Db, projectId: string) {
 
 export function appPassword(keys: Keyring | null, row: ManagedDatabaseRow): string {
   if (!keys)
-    throw new ManagedDbError('El worker no tiene MASTER_KEY: no puede usar la BD gestionada');
+    throw new ManagedDbError(
+      tr(
+        'El worker no tiene MASTER_KEY: no puede usar la BD gestionada',
+        'The worker has no MASTER_KEY: it cannot use the managed database',
+      ),
+    );
   let password: string;
   try {
     password = decrypt(keys, row.appPasswordEnc, managedDbPasswordAad(row.projectId));
   } catch {
     throw new ManagedDbError(
-      'No se pudo descifrar la contraseña de la BD (¿MASTER_KEY distinta o dato manipulado?)',
+      tr(
+        'No se pudo descifrar la contraseña de la BD (¿MASTER_KEY distinta o dato manipulado?)',
+        'Could not decrypt the database password (different MASTER_KEY or tampered data?)',
+      ),
     );
   }
   if (!PASSWORD_REGEX.test(password)) {
-    throw new ManagedDbError('La contraseña de la BD no tiene el formato esperado');
+    throw new ManagedDbError(
+      tr(
+        'La contraseña de la BD no tiene el formato esperado',
+        'The database password does not have the expected format',
+      ),
+    );
   }
   return password;
 }
@@ -131,7 +145,10 @@ export async function psqlAdmin(
   );
   if (result.code !== 0) {
     throw new ManagedDbError(
-      `psql falló (código ${result.code}): ${result.stderr.trim().slice(0, 500)}`,
+      tr(
+        `psql falló (código ${result.code}): ${result.stderr.trim().slice(0, 500)}`,
+        `psql failed (code ${result.code}): ${result.stderr.trim().slice(0, 500)}`,
+      ),
     );
   }
   return result.stdout.trim();
@@ -144,9 +161,17 @@ export async function waitDbReady(docker: Docker, container: string, timeoutMs =
   let last = '';
   while (Date.now() < deadline) {
     const info = await inspectContainer(docker, container);
-    if (!info) throw new ManagedDbError('El contenedor de la BD no existe');
+    if (!info)
+      throw new ManagedDbError(
+        tr('El contenedor de la BD no existe', 'The database container does not exist'),
+      );
     if (!info.State.Running && info.State.Status === 'exited') {
-      throw new ManagedDbError(`La BD se ha detenido al arrancar (código ${info.State.ExitCode})`);
+      throw new ManagedDbError(
+        tr(
+          `La BD se ha detenido al arrancar (código ${info.State.ExitCode})`,
+          `The database stopped while starting (code ${info.State.ExitCode})`,
+        ),
+      );
     }
     const result = await execIn(docker, container, [
       'psql',
@@ -165,13 +190,19 @@ export async function waitDbReady(docker: Docker, container: string, timeoutMs =
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new ManagedDbError(
-    `La BD no ha quedado lista a tiempo${last ? `: ${last.slice(0, 200)}` : ''}`,
+    tr(
+      `La BD no ha quedado lista a tiempo${last ? `: ${last.slice(0, 200)}` : ''}`,
+      `The database was not ready in time${last ? `: ${last.slice(0, 200)}` : ''}`,
+    ),
   );
 }
 
 // Rol de la app y su BD. Idempotente: si ya existen, solo se asegura la contraseña y los atributos.
 export async function ensureAppRole(docker: Docker, container: string, password: string) {
-  if (!PASSWORD_REGEX.test(password)) throw new ManagedDbError('Contraseña con formato inválido');
+  if (!PASSWORD_REGEX.test(password))
+    throw new ManagedDbError(
+      tr('Contraseña con formato inválido', 'Password with an invalid format'),
+    );
   await psqlAdmin(
     docker,
     container,
@@ -225,7 +256,12 @@ export async function ensureDbContainer(
   // versión mayor) y el contenedor arranca con el usuario postgres de ESE tipo.
   const flavor = MANAGED_DB_FLAVORS[row.flavor];
   if (!flavor || !isAllowedDbImage(row.flavor, image)) {
-    throw new ManagedDbError(`Imagen de BD no permitida para el tipo ${row.flavor}: ${image}`);
+    throw new ManagedDbError(
+      tr(
+        `Imagen de BD no permitida para el tipo ${row.flavor}: ${image}`,
+        `Database image not allowed for type ${row.flavor}: ${image}`,
+      ),
+    );
   }
   const network = await ensureDbNetwork(docker, row.projectId, dbConfig.subnetPool);
   const volume = await ensureDbVolume(docker, row.projectId, managedDbVolumeName(row.projectId));
@@ -321,7 +357,10 @@ export async function createManagedDb(deps: ManagedDbDeps, projectId: string): P
     const message =
       error instanceof ManagedDbError
         ? error.message
-        : `Error al crear la BD: ${describeError(error)}`;
+        : tr(
+            `Error al crear la BD: ${describeError(error)}`,
+            `Failed to create the database: ${describeError(error)}`,
+          );
     await db
       .update(managedDatabase)
       .set({ status: 'failed', error: message.slice(0, 1000) })
@@ -371,7 +410,10 @@ export async function deleteManagedDb(deps: ManagedDbDeps, projectId: string): P
       .update(managedDatabase)
       .set({
         status: 'failed',
-        error: `No se pudo borrar la BD: ${describeError(error)}`.slice(0, 1000),
+        error: tr(
+          `No se pudo borrar la BD: ${describeError(error)}`,
+          `Could not delete the database: ${describeError(error)}`,
+        ).slice(0, 1000),
       })
       .where(eq(managedDatabase.projectId, projectId));
     await recordDbEvent(db, projectId, name, 'delete_failed', describeError(error).slice(0, 1000));
@@ -445,14 +487,19 @@ export async function reconcileManagedDb(
   await ensureFlavorExtensions(deps.docker, container, row.flavor);
   const name = await projectName(deps.db, row.projectId);
   log(
-    `reconciliación: ${name}: contenedor de la BD ${result === 'created' ? 'recreado' : 'arrancado'}`,
+    tr(
+      `reconciliación: ${name}: contenedor de la BD ${result === 'created' ? 'recreado' : 'arrancado'}`,
+      `reconciliation: ${name}: database container ${result === 'created' ? 'recreado' : 'arrancado'}`,
+    ),
   );
   if (result === 'created') {
     await deps.alerter?.notify({
       projectId: row.projectId,
       kind: 'db_down',
-      message:
+      message: tr(
         'Faltaba el contenedor de la base de datos (¿se borró a mano?): se ha recreado sobre su volumen, sin perder datos.',
+        'The database container was missing (deleted by hand?): it has been recreated on its volume, with no data lost.',
+      ),
     });
   }
   return 'fixed';
@@ -472,15 +519,24 @@ async function recreateLost(
     .where(eq(managedDatabase.projectId, row.projectId));
   const result = await createManagedDb(deps, row.projectId);
   log(
-    `reconciliación: BD de ${row.projectId}: sin contenedor ni volumen, creada de nuevo: ${result}`,
+    tr(
+      `reconciliación: BD de ${row.projectId}: sin contenedor ni volumen, creada de nuevo: ${result}`,
+      `reconciliation: database of ${row.projectId}: no container or volume, created again: ${result}`,
+    ),
   );
   await deps.alerter?.notify({
     projectId: row.projectId,
     kind: 'db_down',
     message:
       result === 'ready'
-        ? 'Los datos de la base de datos no están en este servidor (falta su volumen): se ha creado de nuevo, VACÍA. Restaura una copia desde el panel.'
-        : `Los datos de la base de datos no están en este servidor (falta su volumen) y no se ha podido crear de nuevo: ${result}`,
+        ? tr(
+            'Los datos de la base de datos no están en este servidor (falta su volumen): se ha creado de nuevo, VACÍA. Restaura una copia desde el panel.',
+            'The database data is not on this server (its volume is missing): it has been recreated EMPTY. Restore a backup from the dashboard.',
+          )
+        : tr(
+            `Los datos de la base de datos no están en este servidor (falta su volumen) y no se ha podido crear de nuevo: ${result}`,
+            `The database data is not on this server (its volume is missing) and it could not be recreated: ${result}`,
+          ),
   });
   return 'fixed';
 }

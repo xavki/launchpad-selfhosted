@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { managedDbContainerName } from '@launchpad/shared';
 import { ownedLabels } from './docker-resources';
@@ -84,7 +85,7 @@ export function assertSafeDbSpec(
 ): void {
   const host = (spec.HostConfig ?? {}) as Docker.HostConfig & Record<string, unknown>;
   const problems: string[] = [];
-  if (host.Privileged) problems.push('contenedor privilegiado');
+  if (host.Privileged) problems.push(tr('contenedor privilegiado', 'privileged container'));
   if ((host.Binds?.length ?? 0) > 0) problems.push('bind mounts');
   const mounts = (host.Mounts ?? []) as { Type?: string; Source?: string; Target?: string }[];
   if (
@@ -93,25 +94,31 @@ export function assertSafeDbSpec(
     mounts[0]!.Source !== expected.volume ||
     mounts[0]!.Target !== DB_DATA_DIR
   ) {
-    problems.push('montajes distintos del volumen de datos');
+    problems.push(
+      tr('montajes distintos del volumen de datos', 'mounts other than the data volume'),
+    );
   }
-  if ((host.VolumesFrom?.length ?? 0) > 0) problems.push('volúmenes de otro contenedor');
-  if ((host.Devices?.length ?? 0) > 0) problems.push('dispositivos del host');
-  if ((host.CapAdd?.length ?? 0) > 0) problems.push('capacidades añadidas');
-  if (!host.CapDrop?.includes('ALL')) problems.push('falta CapDrop ALL');
+  if ((host.VolumesFrom?.length ?? 0) > 0)
+    problems.push(tr('volúmenes de otro contenedor', 'volumes from another container'));
+  if ((host.Devices?.length ?? 0) > 0) problems.push(tr('dispositivos del host', 'host devices'));
+  if ((host.CapAdd?.length ?? 0) > 0)
+    problems.push(tr('capacidades añadidas', 'added capabilities'));
+  if (!host.CapDrop?.includes('ALL'))
+    problems.push(tr('falta CapDrop ALL', 'CapDrop ALL is missing'));
   if (!host.SecurityOpt?.includes('no-new-privileges:true'))
-    problems.push('falta no-new-privileges');
-  if (!host.ReadonlyRootfs) problems.push('falta ReadonlyRootfs');
+    problems.push(tr('falta no-new-privileges', 'no-new-privileges is missing'));
+  if (!host.ReadonlyRootfs) problems.push(tr('falta ReadonlyRootfs', 'ReadonlyRootfs is missing'));
   if (Object.keys(host.PortBindings ?? {}).length > 0 || host.PublishAllPorts) {
-    problems.push('puertos publicados');
+    problems.push(tr('puertos publicados', 'published ports'));
   }
   if (Object.keys((spec as { ExposedPorts?: object }).ExposedPorts ?? {}).length > 0) {
-    problems.push('puertos expuestos');
+    problems.push(tr('puertos expuestos', 'exposed ports'));
   }
-  if (host.NetworkMode !== expected.network) problems.push('red distinta de la de la BD');
+  if (host.NetworkMode !== expected.network)
+    problems.push(tr('red distinta de la de la BD', "network other than the database's"));
   const endpoints = Object.keys(spec.NetworkingConfig?.EndpointsConfig ?? {});
   if (endpoints.length !== 1 || endpoints[0] !== expected.network) {
-    problems.push('conectada a otras redes');
+    problems.push(tr('conectada a otras redes', 'connected to other networks'));
   }
   for (const mode of ['PidMode', 'IpcMode', 'UTSMode', 'UsernsMode', 'CgroupnsMode'] as const) {
     const value = host[mode];
@@ -120,13 +127,19 @@ export function assertSafeDbSpec(
     }
   }
   const user = (spec.User ?? '').split(':')[0]!;
-  if (user === '' || user === 'root' || /^0+$/.test(user)) problems.push('se ejecuta como root');
+  if (user === '' || user === 'root' || /^0+$/.test(user))
+    problems.push(tr('se ejecuta como root', 'runs as root'));
   else if (spec.User !== `${expected.uid}:${expected.uid}`) {
-    problems.push('usuario distinto del de la imagen');
+    problems.push(tr('usuario distinto del de la imagen', "user other than the image's"));
   }
   if (!host.Memory || !host.NanoCpus || !host.PidsLimit)
-    problems.push('faltan límites de recursos');
+    problems.push(tr('faltan límites de recursos', 'resource limits are missing'));
   if (problems.length > 0) {
-    throw new UnsafeDbSpecError(`Especificación de la BD insegura: ${problems.join(', ')}`);
+    throw new UnsafeDbSpecError(
+      tr(
+        `Especificación de la BD insegura: ${problems.join(', ')}`,
+        `Unsafe database specification: ${problems.join(', ')}`,
+      ),
+    );
   }
 }

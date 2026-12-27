@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
@@ -67,7 +68,10 @@ function assertOwnedExtNetwork(info: NetworkInfo, slug: string): void {
     labels[EXT_NETWORK_LABEL] !== slug
   ) {
     throw new OwnershipError(
-      `La red "${info.Name}" no la gestiona Launchpad como red externa "${slug}": no se toca`,
+      tr(
+        `La red "${info.Name}" no la gestiona Launchpad como red externa "${slug}": no se toca`,
+        `Launchpad does not manage network "${info.Name}" as external network "${slug}": leaving it alone`,
+      ),
     );
   }
 }
@@ -85,7 +89,10 @@ export async function ensureExternalNetwork(
     const actual = existing.IPAM?.Config?.[0]?.Subnet;
     if (actual !== subnet) {
       throw new Error(
-        `La red ${name} existe con la subred ${actual ?? '?'} y no con ${subnet}: no se toca`,
+        tr(
+          `La red ${name} existe con la subred ${actual ?? '?'} y no con ${subnet}: no se toca`,
+          `Network ${name} exists with subnet ${actual ?? '?'} and not ${subnet}: leaving it alone`,
+        ),
       );
     }
     return existing;
@@ -175,7 +182,13 @@ async function subnetFor(
     .map((r) => r.subnet)
     .filter((s): s is string => s !== null);
   const subnet = firstFreeSubnet(config.externalSubnetPool, [...dockerSubnets, ...rowSubnets]);
-  if (!subnet) throw new Error(`No quedan subredes libres en ${config.externalSubnetPool}`);
+  if (!subnet)
+    throw new Error(
+      tr(
+        `No quedan subredes libres en ${config.externalSubnetPool}`,
+        `No free subnets left in ${config.externalSubnetPool}`,
+      ),
+    );
   const [row] = await db
     .update(externalNetwork)
     .set({ subnet })
@@ -230,24 +243,44 @@ export async function reconcileExternalRoutes(
           assertOwnedExtNetwork(info, net.name);
           await docker.getNetwork(info.Id).disconnect({ Container: caddyInfo.Id, Force: true });
           result.changed++;
-          log(`rutas externas: Caddy desconectado de ${info.Name} (sin rutas)`);
+          log(
+            tr(
+              `rutas externas: Caddy desconectado de ${info.Name} (sin rutas)`,
+              `external routes: Caddy disconnected from ${info.Name} (no routes)`,
+            ),
+          );
         }
         continue;
       }
       const subnet = await subnetFor(deps, net.name, net.subnet);
       if (!subnet)
-        throw new Error('la subred se está asignando; se reintenta en la próxima vuelta');
+        throw new Error(
+          tr(
+            'la subred se está asignando; se reintenta en la próxima vuelta',
+            'the subnet is being assigned; retrying on the next pass',
+          ),
+        );
       let info = await ensureExternalNetwork(docker, net.name, subnet);
       if (await connectCaddyWithIp(docker, info, config.caddyContainer, caddyIpInSubnet(subnet))) {
         result.changed++;
-        log(`rutas externas: Caddy conectado a ${info.Name} con ${caddyIpInSubnet(subnet)}`);
+        log(
+          tr(
+            `rutas externas: Caddy conectado a ${info.Name} con ${caddyIpInSubnet(subnet)}`,
+            `external routes: Caddy connected to ${info.Name} with ${caddyIpInSubnet(subnet)}`,
+          ),
+        );
         info = (await inspectNetwork(docker, info.Name))!;
       }
       ready.set(net.name, info);
     } catch (error) {
       const message = describeError(error);
       networkErrors.set(net.name, message);
-      log(`rutas externas: red ${net.name}: ${message}`);
+      log(
+        tr(
+          `rutas externas: red ${net.name}: ${message}`,
+          `external routes: network ${net.name}: ${message}`,
+        ),
+      );
     }
   }
 
@@ -264,10 +297,16 @@ export async function reconcileExternalRoutes(
       !externalSubdomainSchema.safeParse(row.subdomain).success ||
       upstreamHostIssue(row.upstreamHost)
     ) {
-      problem = 'Subdominio o destino no válidos: no se publica';
+      problem = tr(
+        'Subdominio o destino no válidos: no se publica',
+        'Invalid subdomain or target: not published',
+      );
       remove = true;
     } else if (projectSubdomains.has(row.subdomain)) {
-      problem = `El subdominio lo usa el proyecto ${projectSubdomains.get(row.subdomain)}: no se publica`;
+      problem = tr(
+        `El subdominio lo usa el proyecto ${projectSubdomains.get(row.subdomain)}: no se publica`,
+        `The subdomain is used by project ${projectSubdomains.get(row.subdomain)}: not published`,
+      );
       remove = true;
     } else if (networkErrors.has(row.network)) {
       problem = `Red ${externalNetworkName(row.network)}: ${networkErrors.get(row.network)}`;
@@ -279,10 +318,16 @@ export async function reconcileExternalRoutes(
         row.upstreamHost,
       );
       if (check === 'ambiguous') {
-        problem = `"${row.upstreamHost}" también existe en otra red de Caddy (podría ser de Launchpad): no se publica`;
+        problem = tr(
+          `"${row.upstreamHost}" también existe en otra red de Caddy (podría ser de Launchpad): no se publica`,
+          `"${row.upstreamHost}" also exists on another Caddy network (it could be Launchpad's): not published`,
+        );
         remove = true;
       } else if (check === 'missing') {
-        problem = `"${row.upstreamHost}" no está conectado a la red ${externalNetworkName(row.network)} (añádela como red externa en su compose)`;
+        problem = tr(
+          `"${row.upstreamHost}" no está conectado a la red ${externalNetworkName(row.network)} (añádela como red externa en su compose)`,
+          `"${row.upstreamHost}" is not connected to network ${externalNetworkName(row.network)} (add it as an external network in its compose file)`,
+        );
       }
     }
 
@@ -300,7 +345,12 @@ export async function reconcileExternalRoutes(
     if (!sameRoute(current, desired)) {
       await caddy.upsertRoute(desired);
       result.changed++;
-      log(`rutas externas: ${host} → ${upstream} aplicada`);
+      log(
+        tr(
+          `rutas externas: ${host} → ${upstream} aplicada`,
+          `external routes: ${host} → ${upstream} applied`,
+        ),
+      );
     }
     result.applied++;
     await setStatus(deps, row, null);
@@ -328,12 +378,20 @@ export async function reconcileExternalRoutes(
       if (!deleted.has(id)) continue;
       await caddy.deleteRoute(externalRouteId(id));
       result.changed++;
-      log(`rutas externas: ruta ${id} (borrada en el panel) retirada de Caddy`);
+      log(
+        tr(
+          `rutas externas: ruta ${id} (borrada en el panel) retirada de Caddy`,
+          `external routes: route ${id} (deleted in the dashboard) removed from Caddy`,
+        ),
+      );
     }
     const unexplained = orphans.filter((id) => !deleted.has(id)).length;
     if (unexplained > 0) {
       log(
-        `rutas externas: ${unexplained} rutas en Caddy que no están en la BD ni constan como borradas (no se borran automáticamente)`,
+        tr(
+          `rutas externas: ${unexplained} rutas en Caddy que no están en la BD ni constan como borradas (no se borran automáticamente)`,
+          `external routes: ${unexplained} routes in Caddy that are neither in the database nor recorded as deleted (not removed automatically)`,
+        ),
       );
     }
   }

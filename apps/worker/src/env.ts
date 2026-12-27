@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
@@ -5,9 +6,10 @@ import { isDiscordWebhookUrl, parsePlatformPatterns, parseReservedList } from '@
 import { parseMasterKey, type Keyring } from '@launchpad/shared/crypto';
 import { parseCidr } from './cidr';
 
-const hostnameSchema = z
-  .string()
-  .regex(/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/, 'Dominio inválido (minúsculas, sin puerto)');
+const hostnameSchema = z.string().regex(/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/, {
+  error: () =>
+    tr('Dominio inválido (minúsculas, sin puerto)', 'Invalid domain (lowercase, no port)'),
+});
 
 function masterKeySchema(name: string) {
   return z
@@ -35,7 +37,10 @@ const envSchema = z.object({
   // barrido de arranque borra lo que encuentre dentro con el prefijo de Launchpad.
   BUILD_ROOT: z
     .string()
-    .refine(isAbsolute, 'BUILD_ROOT debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('BUILD_ROOT debe ser una ruta absoluta', 'BUILD_ROOT must be an absolute path'),
+    })
     .default(join(tmpdir(), 'launchpad-builds')),
   // Tiempo máximo de un deploy completo (clonado + build). Al vencer se mata el proceso.
   BUILD_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(120).default(15),
@@ -70,10 +75,13 @@ const envSchema = z.object({
   // concretas en la VM y no agota el pool por defecto de Docker (que comparten otros servicios).
   APP_SUBNET_POOL: z
     .string()
-    .refine(
-      (value) => parseCidr(value)?.prefix === 16,
-      'Debe ser un rango /16, p. ej. 10.202.0.0/16',
-    )
+    .refine((value) => parseCidr(value)?.prefix === 16, {
+      error: () =>
+        tr(
+          'Debe ser un rango /16, p. ej. 10.202.0.0/16',
+          'Must be a /16 range, e.g. 10.202.0.0/16',
+        ),
+    })
     .default('10.202.0.0/16'),
   // Tiempo máximo para que una versión nueva esté sana antes de darla por fallida.
   HEALTH_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(60),
@@ -100,7 +108,10 @@ const envSchema = z.object({
       if (!isDiscordWebhookUrl(value.trim())) {
         ctx.addIssue({
           code: 'custom',
-          message: 'Debe ser una URL de webhook de Discord (https://discord.com/api/webhooks/...)',
+          message: tr(
+            'Debe ser una URL de webhook de Discord (https://discord.com/api/webhooks/...)',
+            'Must be a Discord webhook URL (https://discord.com/api/webhooks/...)',
+          ),
         });
         return z.NEVER;
       }
@@ -126,28 +137,40 @@ const envSchema = z.object({
   // Sin fijarlas, se sigue viendo lo que ve el proceso por defecto (aproximado; ver docs/security.md).
   HOST_PROC_PATH: z
     .string()
-    .refine(isAbsolute, 'HOST_PROC_PATH debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('HOST_PROC_PATH debe ser una ruta absoluta', 'HOST_PROC_PATH must be an absolute path'),
+    })
     .optional(),
   HOST_DISK_PATH: z
     .string()
-    .refine(isAbsolute, 'HOST_DISK_PATH debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('HOST_DISK_PATH debe ser una ruta absoluta', 'HOST_DISK_PATH must be an absolute path'),
+    })
     .optional(),
   // ── PostgreSQL gestionado (Fase 7) ─────────────────────────────────────────
   // Rango del que se reparte una /24 a la red interna de cada BD (distinto del de las apps).
   DB_SUBNET_POOL: z
     .string()
-    .refine(
-      (value) => parseCidr(value)?.prefix === 16,
-      'Debe ser un rango /16, p. ej. 10.203.0.0/16',
-    )
+    .refine((value) => parseCidr(value)?.prefix === 16, {
+      error: () =>
+        tr(
+          'Debe ser un rango /16, p. ej. 10.203.0.0/16',
+          'Must be a /16 range, e.g. 10.203.0.0/16',
+        ),
+    })
     .default('10.203.0.0/16'),
   // Rutas externas: rango del que sale la /24 de cada red launchpad-ext-<nombre> (Caddy, siempre la .2).
   EXTERNAL_SUBNET_POOL: z
     .string()
-    .refine(
-      (value) => parseCidr(value)?.prefix === 16,
-      'Debe ser un rango /16, p. ej. 10.204.0.0/16',
-    )
+    .refine((value) => parseCidr(value)?.prefix === 16, {
+      error: () =>
+        tr(
+          'Debe ser un rango /16, p. ej. 10.204.0.0/16',
+          'Must be a /16 range, e.g. 10.204.0.0/16',
+        ),
+    })
     .default('10.204.0.0/16'),
   // Límites del contenedor de cada BD (decisión D8; por proyecto, más adelante).
   DB_CPUS: z.coerce.number().min(0.05).max(64).default(0.5),
@@ -158,11 +181,17 @@ const envSchema = z.object({
   // API y worker comparten máquina y estos valores por defecto; en producción, volúmenes compartidos.
   BACKUPS_DIR: z
     .string()
-    .refine(isAbsolute, 'BACKUPS_DIR debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('BACKUPS_DIR debe ser una ruta absoluta', 'BACKUPS_DIR must be an absolute path'),
+    })
     .default(join(tmpdir(), 'launchpad-backups')),
   IMPORTS_DIR: z
     .string()
-    .refine(isAbsolute, 'IMPORTS_DIR debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('IMPORTS_DIR debe ser una ruta absoluta', 'IMPORTS_DIR must be an absolute path'),
+    })
     .default(join(tmpdir(), 'launchpad-imports')),
   // Cada cuánto el worker compara BD, Docker y Caddy y corrige diferencias.
   RECONCILE_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
@@ -173,7 +202,10 @@ export type WorkerEnv = z.infer<typeof envSchema>;
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
   const result = envSchema
     .refine((env) => !env.MASTER_KEY_PREVIOUS || env.MASTER_KEY, {
-      message: 'MASTER_KEY_PREVIOUS solo tiene sentido junto a MASTER_KEY (la nueva)',
+      message: tr(
+        'MASTER_KEY_PREVIOUS solo tiene sentido junto a MASTER_KEY (la nueva)',
+        'MASTER_KEY_PREVIOUS only makes sense together with MASTER_KEY (the new one)',
+      ),
       path: ['MASTER_KEY_PREVIOUS'],
     })
     .safeParse(source);
@@ -182,7 +214,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
     const problems = result.error.issues
       .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
       .join('\n');
-    throw new Error(`Configuración de entorno inválida:\n${problems}`);
+    throw new Error(
+      tr(
+        `Configuración de entorno inválida:\n${problems}`,
+        `Invalid environment configuration:\n${problems}`,
+      ),
+    );
   }
   return result.data;
 }

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { deployment, describeError, managedDatabase, project, type Db } from '@launchpad/db';
@@ -133,7 +134,10 @@ export function assertRoutable(subdomain: string, config: RuntimeConfig): void {
     isReservedSubdomain(subdomain, config.reservedSubdomains)
   ) {
     throw new RuntimeError(
-      `El subdominio "${subdomain}" no es válido o está reservado: no se publica`,
+      tr(
+        `El subdominio "${subdomain}" no es válido o está reservado: no se publica`,
+        `Subdomain "${subdomain}" is not valid or is reserved: not published`,
+      ),
     );
   }
 }
@@ -179,7 +183,8 @@ export async function startRelease(
     })
     .from(project)
     .where(eq(project.id, target.projectId));
-  if (!settings) throw new RuntimeError('El proyecto ya no existe');
+  if (!settings)
+    throw new RuntimeError(tr('El proyecto ya no existe', 'The project no longer exists'));
   const limits = resolveLimits(settings, config);
   const strategy = settings.deployStrategy;
   await db
@@ -200,18 +205,33 @@ export async function startRelease(
     .getImage(target.imageTag)
     .inspect()
     .catch(() => null);
-  if (!image) throw new RuntimeError(`La imagen ${target.imageTag} no existe en Docker`);
+  if (!image)
+    throw new RuntimeError(
+      tr(
+        `La imagen ${target.imageTag} no existe en Docker`,
+        `Image ${target.imageTag} does not exist in Docker`,
+      ),
+    );
   if (isRootUser(image.Config.User)) {
     throw new RuntimeError(
-      `La imagen se ejecuta como root (USER "${image.Config.User || 'sin definir'}"). ` +
-        'Añade un USER sin privilegios a tu Dockerfile (por ejemplo USER node o USER 1000).',
+      tr(
+        `La imagen se ejecuta como root (USER "${image.Config.User || tr('sin definir', 'not set')}"). `,
+        `The image runs as root (USER "${image.Config.User || tr('sin definir', 'not set')}"). `,
+      ) +
+        tr(
+          'Añade un USER sin privilegios a tu Dockerfile (por ejemplo USER node o USER 1000).',
+          'Add an unprivileged USER to your Dockerfile (for example USER node or USER 1000).',
+        ),
     );
   }
 
   let kind = healthKindFor(target.projectType, image.Config.Healthcheck);
   if (kind === 'http-probe' && !(await ensureImage(docker, config.probeImage))) {
     log.info(
-      `AVISO: no se pudo obtener la imagen de la sonda (${config.probeImage}); solo se comprobará la supervivencia del proceso`,
+      tr(
+        `AVISO: no se pudo obtener la imagen de la sonda (${config.probeImage}); solo se comprobará la supervivencia del proceso`,
+        `WARNING: could not get the probe image (${config.probeImage}); only process survival will be checked`,
+      ),
     );
     kind = 'liveness';
   }
@@ -237,7 +257,10 @@ export async function startRelease(
     // Defensa en profundidad: la API ya impide que una variable del usuario tenga el mismo nombre.
     if (env.runtime.some((v) => v.name === dbAccess.env!.name)) {
       throw new RuntimeError(
-        `La variable ${dbAccess.env.name} existe a la vez como variable del proyecto y como URL de la BD gestionada`,
+        tr(
+          `La variable ${dbAccess.env.name} existe a la vez como variable del proyecto y como URL de la BD gestionada`,
+          `Variable ${dbAccess.env.name} exists both as a project variable and as the managed database URL`,
+        ),
       );
     }
     env.runtime.push(dbAccess.env);
@@ -245,7 +268,12 @@ export async function startRelease(
   const mask = createMasker([...env.runtime, ...dbAccess.secrets]);
   if (env.runtime.length > 0) {
     // Solo los nombres, nunca los valores.
-    log.info(`Variables runtime: ${env.runtime.map((v) => v.name).join(', ')}`);
+    log.info(
+      tr(
+        `Variables runtime: ${env.runtime.map((v) => v.name).join(', ')}`,
+        `Runtime variables: ${env.runtime.map((v) => v.name).join(', ')}`,
+      ),
+    );
   }
 
   // Estrategia «recrear»: la versión anterior se para ya (antes del release y del arranque de la nueva).
@@ -288,18 +316,27 @@ export async function startRelease(
         .where(eq(deployment.id, target.deploymentId));
       const seconds = (result.durationMs / 1000).toFixed(1);
       // Vale para las dos estrategias (con «recrear» la anterior se vuelve a arrancar) y para un primer deploy.
-      const notStarted = 'no se arranca la versión nueva. Si había una anterior, se mantiene';
+      const notStarted = tr(
+        'no se arranca la versión nueva. Si había una anterior, se mantiene',
+        'the new version is not started. If there was a previous one, it is kept',
+      );
       if (result.status === 'timeout') {
         throw new RuntimeError(
-          `El release command superó el tiempo máximo (${target.release.timeoutSeconds} s): ${notStarted}`,
+          tr(
+            `El release command superó el tiempo máximo (${target.release.timeoutSeconds} s): ${notStarted}`,
+            `The release command exceeded the time limit (${target.release.timeoutSeconds} s): ${notStarted}`,
+          ),
         );
       }
       if (result.status === 'failed') {
         throw new RuntimeError(
-          `El release command falló (código ${result.exitCode}): ${notStarted}`,
+          tr(
+            `El release command falló (código ${result.exitCode}): ${notStarted}`,
+            `The release command failed (code ${result.exitCode}): ${notStarted}`,
+          ),
         );
       }
-      log.info(`Release completado en ${seconds} s`);
+      log.info(tr(`Release completado en ${seconds} s`, `Release completed in ${seconds} s`));
     }
 
     // Un intento anterior interrumpido pudo dejar el contenedor creado: se borra (si es nuestro).
@@ -326,7 +363,10 @@ export async function startRelease(
       .where(eq(deployment.id, target.deploymentId));
 
     log.info(
-      `Arrancando ${name} (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB, ${limits.pidsLimit} procesos, sin root, sin capacidades)`,
+      tr(
+        `Arrancando ${name} (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB, ${limits.pidsLimit} procesos, sin root, sin capacidades)`,
+        `Starting ${name} (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB, ${limits.pidsLimit} processes, no root, no capabilities)`,
+      ),
     );
     const container = await docker.createContainer(spec);
     try {
@@ -334,7 +374,12 @@ export async function startRelease(
         // Segunda red, solo la de la BD de este proyecto (interna). Se conecta antes de arrancar.
         await ensureDbNetwork(docker, target.projectId, config.db.subnetPool);
         await connectToDbNetwork(docker, target.projectId, name);
-        log.info('Conectada a la red de su base de datos gestionada');
+        log.info(
+          tr(
+            'Conectada a la red de su base de datos gestionada',
+            'Connected to its managed database network',
+          ),
+        );
       }
       await container.start();
 
@@ -359,18 +404,23 @@ export async function startRelease(
         if (error instanceof NotReadyError) {
           const tail = await containerLogTail(docker, name);
           if (tail.length > 0) {
-            log.info('Últimas líneas del log de la app:');
+            log.info(tr('Últimas líneas del log de la app:', 'Last lines of the app log:'));
             // La app puede imprimir sus propias variables: se ocultan antes de copiarlas al log.
             for (const line of tail) log.line(`    ${mask(line)}`);
           }
           // Ocultar primero y cortar después: al revés, un secreto partido por el corte no se reconocería.
           const reason = mask(error.message).slice(0, 400);
-          throw new RuntimeError(`La versión nueva no está lista: ${reason}`);
+          throw new RuntimeError(
+            tr(
+              `La versión nueva no está lista: ${reason}`,
+              `The new version is not ready: ${reason}`,
+            ),
+          );
         }
         throw error;
       }
       await assertNotRootAtRuntime(docker, name);
-      log.info('Versión nueva lista');
+      log.info(tr('Versión nueva lista', 'New version ready'));
 
       // ── 3. Cambio de ruta ───────────────────────────────────────────────────
       await deps.hooks?.beforeSwitch?.();
@@ -400,7 +450,10 @@ export async function startRelease(
     old = await withRetries(() => commitRelease(db, target.projectId, target.deploymentId));
   } catch (error) {
     throw new CommitPendingError(
-      `Ruta cambiada pero no confirmada en la BD: ${describeError(error)}`,
+      tr(
+        `Ruta cambiada pero no confirmada en la BD: ${describeError(error)}`,
+        `Route changed but not confirmed in the database: ${describeError(error)}`,
+      ),
     );
   }
   await deps.hooks?.afterCommit?.();
@@ -415,7 +468,12 @@ export async function startRelease(
   } catch (error) {
     // La versión nueva ya sirve y está confirmada: un fallo aquí no la convierte en fallida. La anterior la
     // retira la siguiente reconciliación.
-    log.info(`AVISO: no se pudo retirar la versión anterior todavía: ${describeError(error)}`);
+    log.info(
+      tr(
+        `AVISO: no se pudo retirar la versión anterior todavía: ${describeError(error)}`,
+        `WARNING: could not remove the previous version yet: ${describeError(error)}`,
+      ),
+    );
   }
   return kind;
 }
@@ -430,7 +488,10 @@ async function assertDbNotBeingReplaced(db: Db, projectId: string): Promise<void
     .where(eq(managedDatabase.projectId, projectId));
   if (row?.operation === 'restore' || row?.operation === 'import') {
     throw new RuntimeError(
-      'La base de datos se está restaurando o importando: despliega cuando termine',
+      tr(
+        'La base de datos se está restaurando o importando: despliega cuando termine',
+        'The database is being restored or imported: deploy when it finishes',
+      ),
     );
   }
 }
@@ -448,8 +509,10 @@ export function resolveLimits(
   };
   if (limits.cpus > config.maxLimits.cpus || limits.memoryMb > config.maxLimits.memoryMb) {
     throw new RuntimeError(
-      `Los límites del proyecto (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB) superan los topes del servidor ` +
-        `(APP_MAX_CPUS=${config.maxLimits.cpus}, APP_MAX_MEMORY_MB=${config.maxLimits.memoryMb})`,
+      tr(
+        `Los límites del proyecto (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB) superan los topes del servidor `,
+        `The project limits (CPU ${limits.cpus}, RAM ${limits.memoryMb} MB) exceed the server's caps `,
+      ) + `(APP_MAX_CPUS=${config.maxLimits.cpus}, APP_MAX_MEMORY_MB=${config.maxLimits.memoryMb})`,
     );
   }
   return limits;
@@ -482,7 +545,10 @@ async function stopOldVersions(
       });
     stopped.push(name);
     log.info(
-      `Estrategia «recrear»: versión anterior ${name} parada (sin servicio hasta que la nueva esté lista)`,
+      tr(
+        `Estrategia «recrear»: versión anterior ${name} parada (sin servicio hasta que la nueva esté lista)`,
+        `«Recreate» strategy: previous version ${name} stopped (no service until the new one is ready)`,
+      ),
     );
   }
   return stopped;
@@ -492,10 +558,17 @@ async function resumeOldVersions(docker: Docker, names: string[], log: ReleaseLo
   for (const name of names) {
     try {
       await docker.getContainer(name).start();
-      log.info(`Versión anterior ${name} arrancada de nuevo`);
+      log.info(
+        tr(`Versión anterior ${name} arrancada de nuevo`, `Previous version ${name} started again`),
+      );
     } catch (error) {
       if ((error as { statusCode?: number }).statusCode === 304) continue;
-      log.info(`AVISO: no se pudo volver a arrancar ${name}: ${describeError(error)}`);
+      log.info(
+        tr(
+          `AVISO: no se pudo volver a arrancar ${name}: ${describeError(error)}`,
+          `WARNING: could not start ${name} again: ${describeError(error)}`,
+        ),
+      );
     }
   }
 }
@@ -536,10 +609,21 @@ async function assertNotRootAtRuntime(docker: Docker, name: string): Promise<voi
     Processes: string[][];
   };
   const column = top.Titles.findIndex((title) => title === 'UID' || title === 'USER');
-  if (column === -1) throw new RuntimeError('No se pudo comprobar el usuario de los procesos');
+  if (column === -1)
+    throw new RuntimeError(
+      tr(
+        'No se pudo comprobar el usuario de los procesos',
+        'Could not check the user of the processes',
+      ),
+    );
   const root = top.Processes.some((proc) => proc[column] === 'root' || proc[column] === '0');
   if (root)
-    throw new RuntimeError('Un proceso del contenedor se ejecuta como root (uid 0): no se publica');
+    throw new RuntimeError(
+      tr(
+        'Un proceso del contenedor se ejecuta como root (uid 0): no se publica',
+        'A process in the container runs as root (uid 0): not published',
+      ),
+    );
 }
 
 async function ensureImage(docker: Docker, image: string): Promise<boolean> {
@@ -588,11 +672,21 @@ export async function removeStaleContainers(
       try {
         if (await removeOwnedContainer(docker, { name, role, projectId, deploymentId })) {
           removed++;
-          log?.info(`Contenedor anterior ${name} parado y borrado`);
+          log?.info(
+            tr(
+              `Contenedor anterior ${name} parado y borrado`,
+              `Previous container ${name} stopped and removed`,
+            ),
+          );
         }
       } catch (error) {
         failures.push(error);
-        log?.info(`AVISO: no se pudo retirar ${name}: ${describeError(error)}`);
+        log?.info(
+          tr(
+            `AVISO: no se pudo retirar ${name}: ${describeError(error)}`,
+            `WARNING: could not remove ${name}: ${describeError(error)}`,
+          ),
+        );
       }
     }
   }
@@ -607,11 +701,16 @@ export async function removeStaleContainers(
         await removeOwnedContainer(docker, { name, role: 'release', projectId, deploymentId }, 0)
       ) {
         removed++;
-        log?.info(`Contenedor de release ${name} borrado`);
+        log?.info(tr(`Contenedor de release ${name} borrado`, `Release container ${name} removed`));
       }
     } catch (error) {
       failures.push(error);
-      log?.info(`AVISO: no se pudo retirar ${name}: ${describeError(error)}`);
+      log?.info(
+        tr(
+          `AVISO: no se pudo retirar ${name}: ${describeError(error)}`,
+          `WARNING: could not remove ${name}: ${describeError(error)}`,
+        ),
+      );
     }
   }
   const failure = failures.find((error) => !(error instanceof OwnershipError));
@@ -653,7 +752,12 @@ export async function stopProject(
   }
   await removeStaleContainers(docker, projectId, null);
   if (!stopped) return 'not-running';
-  await appendLog(db, stopped.id, [`==> ${new Date().toISOString()} Parado por el administrador`]);
+  await appendLog(db, stopped.id, [
+    tr(
+      `==> ${new Date().toISOString()} Parado por el administrador`,
+      `==> ${new Date().toISOString()} Stopped by the administrator`,
+    ),
+  ]);
   return 'stopped';
 }
 
@@ -665,7 +769,7 @@ export async function startProject(
 ): Promise<'running' | 'already-running'> {
   const { db } = deps;
   const [proj] = await db.select().from(project).where(eq(project.id, projectId));
-  if (!proj) throw new RuntimeError('El proyecto ya no existe');
+  if (!proj) throw new RuntimeError(tr('El proyecto ya no existe', 'The project no longer exists'));
   const [running] = await db
     .select({ id: deployment.id })
     .from(deployment)
@@ -685,7 +789,10 @@ export async function startProject(
     )
     .orderBy(sql`${deployment.stoppedAt} DESC NULLS LAST`, desc(deployment.createdAt))
     .limit(1);
-  if (!candidate) throw new RuntimeError('No hay ninguna versión anterior que arrancar');
+  if (!candidate)
+    throw new RuntimeError(
+      tr('No hay ninguna versión anterior que arrancar', 'There is no previous version to start'),
+    );
 
   // stopped → starting. El índice parcial impide hacerlo si hay otro deploy activo.
   const [claimed] = await db
@@ -694,9 +801,20 @@ export async function startProject(
     .where(and(eq(deployment.id, candidate.id), eq(deployment.status, 'stopped')))
     .returning({ id: deployment.id })
     .catch(() => []);
-  if (!claimed) throw new RuntimeError('Hay otro deploy en curso para este proyecto');
+  if (!claimed)
+    throw new RuntimeError(
+      tr(
+        'Hay otro deploy en curso para este proyecto',
+        'There is another deploy in progress for this project',
+      ),
+    );
 
-  log.info(`Arrancando de nuevo la versión ${candidate.id.slice(0, 8)} (${candidate.imageTag})`);
+  log.info(
+    tr(
+      `Arrancando de nuevo la versión ${candidate.id.slice(0, 8)} (${candidate.imageTag})`,
+      `Starting version ${candidate.id.slice(0, 8)} again (${candidate.imageTag})`,
+    ),
+  );
   try {
     await startRelease(
       deps,
@@ -719,7 +837,10 @@ export async function startProject(
         .update(deployment)
         .set({
           status: 'stopped',
-          error: error instanceof RuntimeError ? error.message : 'Error interno al arrancar',
+          error:
+            error instanceof RuntimeError
+              ? error.message
+              : tr('Error interno al arrancar', 'Internal error while starting'),
         })
         .where(and(eq(deployment.id, candidate.id), eq(deployment.status, 'starting')));
     }
@@ -750,7 +871,13 @@ export async function cleanupProject(
   const [proj] = await insist(() =>
     db.select({ id: project.id }).from(project).where(eq(project.id, projectId)),
   );
-  if (proj) throw new RuntimeError('El proyecto sigue existiendo: no se limpian sus recursos');
+  if (proj)
+    throw new RuntimeError(
+      tr(
+        'El proyecto sigue existiendo: no se limpian sus recursos',
+        'The project still exists: its resources are not cleaned up',
+      ),
+    );
   const route = await attempt(() => insist(() => caddy.deleteRoute(projectRouteId(projectId))));
   const containers = await attempt(() =>
     insist(() => removeStaleContainers(docker, projectId, null, { strict: true })),
@@ -788,8 +915,16 @@ export async function cleanupProject(
     deps.dbLocks ? deps.dbLocks.run(projectId, removeDb) : removeDb(),
   );
   if (failures.length > 0) {
-    if (database === 'kept') failures.push('la base de datos, porque falló su copia final');
-    throw new RuntimeError(`Quedan restos: ${failures.join('; ')}`);
+    if (database === 'kept')
+      failures.push(
+        tr(
+          'la base de datos, porque falló su copia final',
+          'the database, because its final backup failed',
+        ),
+      );
+    throw new RuntimeError(
+      tr(`Quedan restos: ${failures.join('; ')}`, `Leftovers remain: ${failures.join('; ')}`),
+    );
   }
   return { route, containers, network, database };
 }

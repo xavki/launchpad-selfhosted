@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Rocket } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
 import { ErrorText } from '@/components/error-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { LanguageToggle } from '@/components/language-toggle';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { api } from '@/lib/api';
 
@@ -21,8 +23,9 @@ export function LoginPage() {
   const queryClient = useQueryClient();
   return (
     <main className="relative flex min-h-screen items-center justify-center p-4">
-      <title>Entrar · Launchpad</title>
-      <div className="absolute top-4 right-4">
+      <title>{tr('Entrar · Launchpad', 'Sign in · Launchpad')}</title>
+      <div className="absolute top-4 right-4 flex items-center gap-1">
+        <LanguageToggle />
         <ThemeToggle />
       </div>
       <Card className="w-full max-w-sm">
@@ -32,7 +35,9 @@ export function LoginPage() {
               <Rocket className="size-5" /> Launchpad
             </h1>
           </CardTitle>
-          <CardDescription>Accede al panel de administración</CardDescription>
+          <CardDescription>
+            {tr('Accede al panel de administración', 'Access the admin dashboard')}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <LoginForm autoFocus onLogin={(session) => queryClient.setQueryData(['me'], session)} />
@@ -54,9 +59,12 @@ export function SessionExpiredDialog({ open, username }: { open: boolean; userna
         className="sm:max-w-sm"
       >
         <DialogHeader>
-          <DialogTitle>Tu sesión ha caducado</DialogTitle>
+          <DialogTitle>{tr('Tu sesión ha caducado', 'Your session has expired')}</DialogTitle>
           <DialogDescription>
-            Vuelve a entrar para seguir donde estabas: lo que tenías a medias no se ha perdido.
+            {tr(
+              'Vuelve a entrar para seguir donde estabas: lo que tenías a medias no se ha perdido.',
+              'Sign in again to carry on where you were: your unfinished work has not been lost.',
+            )}
           </DialogDescription>
         </DialogHeader>
         <LoginForm
@@ -94,7 +102,7 @@ function LoginForm({
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor="username">Usuario</Label>
+        <Label htmlFor="username">{tr('Usuario', 'Username')}</Label>
         <Input
           id="username"
           autoComplete="username"
@@ -105,7 +113,7 @@ function LoginForm({
         />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="password">Contraseña</Label>
+        <Label htmlFor="password">{tr('Contraseña', 'Password')}</Label>
         <Input
           id="password"
           type="password"
@@ -118,7 +126,7 @@ function LoginForm({
       <ErrorText error={login.error} />
       <Button type="submit" className="w-full" disabled={login.isPending}>
         {login.isPending && <Loader2 className="animate-spin" />}
-        Entrar
+        {tr('Entrar', 'Sign in')}
       </Button>
     </form>
   );

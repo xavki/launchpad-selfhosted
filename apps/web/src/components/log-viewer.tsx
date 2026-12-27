@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { memo, useEffect, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,24 +23,34 @@ export function LogViewer({ deploymentId, onEnd }: { deploymentId: string; onEnd
   return (
     <div className="overflow-hidden rounded-lg border">
       <div className="bg-muted/50 text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
-        <span>Log del build</span>
-        <StreamStatus stream={stream} ended={`${formatNumber(dropped + lines.length)} líneas`} />
+        <span>{tr('Log del build', 'Build log')}</span>
+        <StreamStatus
+          stream={stream}
+          ended={tr(
+            `${formatNumber(dropped + lines.length)} líneas`,
+            `${formatNumber(dropped + lines.length)} lines`,
+          )}
+        />
       </div>
       <LogPane
-        label="Log del build"
+        label={tr('Log del build', 'Build log')}
         lines={lines}
         className="h-[28rem] bg-zinc-950 p-3 text-zinc-100"
       >
         {lines.length === 0 && (
           <span className="text-zinc-400">
-            {state === 'ended' && 'Sin líneas de log.'}
-            {state === 'lost' && 'No se ha podido leer el log.'}
-            {state !== 'ended' && state !== 'lost' && 'Esperando al worker…'}
+            {state === 'ended' && tr('Sin líneas de log.', 'No log lines.')}
+            {state === 'lost' && tr('No se ha podido leer el log.', 'Could not read the log.')}
+            {state !== 'ended' &&
+              state !== 'lost' &&
+              tr('Esperando al worker…', 'Waiting for the worker…')}
           </span>
         )}
         {dropped > 0 && (
           <div className="text-zinc-400">
-            Solo se muestran las últimas {formatNumber(MAX_LINES)} líneas.
+            {tr('Solo se muestran las últimas ', 'Only the last ')}
+            {formatNumber(MAX_LINES)}
+            {tr(' líneas.', ' lines are shown.')}
           </div>
         )}
         <LogLines lines={lines} dropped={dropped} />
@@ -101,17 +112,20 @@ export function StreamStatus({ stream, ended }: { stream: LogStream; ended: stri
     <span className="flex min-w-0 flex-wrap items-center gap-2">
       <span role="status" className="flex min-w-0 items-center gap-1.5">
         {state !== 'ended' && state !== 'lost' && <Loader2 className="size-3 animate-spin" />}
-        {state === 'connecting' && 'Conectando…'}
-        {state === 'open' && 'En directo'}
-        {state === 'reconnecting' && 'Reconectando…'}
+        {state === 'connecting' && tr('Conectando…', 'Connecting…')}
+        {state === 'open' && tr('En directo', 'Live')}
+        {state === 'reconnecting' && tr('Reconectando…', 'Reconnecting…')}
         {state === 'lost' && (
-          <span className="text-red-700 dark:text-red-300">Conexión perdida: {problem}</span>
+          <span className="text-red-700 dark:text-red-300">
+            {tr('Conexión perdida: ', 'Connection lost: ')}
+            {problem}
+          </span>
         )}
         {state === 'ended' && ended}
       </span>
       {state === 'lost' && (
         <Button variant="outline" size="xs" className="text-foreground" onClick={reconnect}>
-          Reconectar
+          {tr('Reconectar', 'Reconnect')}
         </Button>
       )}
     </span>

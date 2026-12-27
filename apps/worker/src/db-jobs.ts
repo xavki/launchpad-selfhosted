@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { eq } from 'drizzle-orm';
 import { deployment, describeError, managedDatabase, project } from '@launchpad/db';
 import {
@@ -53,7 +54,9 @@ export async function handleDbJob(
 ): Promise<string> {
   const parsed = dbJobDataSchema.safeParse(raw);
   if (!parsed.success) {
-    log('job de BD con datos inválidos: se descarta');
+    log(
+      tr('job de BD con datos inválidos: se descarta', 'database job with invalid data: discarded'),
+    );
     return 'invalid';
   }
   const job = parsed.data;
@@ -62,8 +65,13 @@ export async function handleDbJob(
   const result = await deps.locks.run(projectId, async () => {
     const requested = REQUESTED_AS[job.kind];
     if (requested && (await loadManagedDb(deps.db, projectId))?.operation !== requested) {
-      log(`job de BD ${job.kind} de ${projectId}: ya no está pedido, se descarta`);
-      return 'ignored: ya no está pedido';
+      log(
+        tr(
+          `job de BD ${job.kind} de ${projectId}: ya no está pedido, se descarta`,
+          `database job ${job.kind} of ${projectId}: no longer requested, discarded`,
+        ),
+      );
+      return tr('ignored: ya no está pedido', 'ignored: no longer requested');
     }
     switch (job.kind) {
       case 'db-create':
@@ -83,7 +91,9 @@ export async function handleDbJob(
     }
   });
   // Tras cada operación, la retención (borra las caducadas y las programadas de más).
-  await applyRetention(deps).catch((error: unknown) => log(`retención: ${describeError(error)}`));
+  await applyRetention(deps).catch((error: unknown) =>
+    log(tr(`retención: ${describeError(error)}`, `retention: ${describeError(error)}`)),
+  );
   return result;
 }
 
@@ -111,7 +121,10 @@ async function deleteWithFinalBackup(
         .update(managedDatabase)
         .set({
           status: wasFailed ? 'failed' : 'ready',
-          error: `No se borró la BD: falló la copia final (${backup.error})`.slice(0, 1000),
+          error: tr(
+            `No se borró la BD: falló la copia final (${backup.error})`,
+            `The database was not deleted: the final backup failed (${backup.error})`,
+          ).slice(0, 1000),
         })
         .where(eq(managedDatabase.projectId, projectId));
       await recordDbEvent(
@@ -119,9 +132,12 @@ async function deleteWithFinalBackup(
         projectId,
         name,
         'delete_failed',
-        'Falló la copia final: no se ha borrado nada',
+        tr(
+          'Falló la copia final: no se ha borrado nada',
+          'The final backup failed: nothing has been deleted',
+        ),
       );
-      return `failed: copia final: ${backup.error}`;
+      return tr(`failed: copia final: ${backup.error}`, `failed: final backup: ${backup.error}`);
     }
   }
   return deleteManagedDb(deps, projectId);
@@ -154,14 +170,22 @@ export async function rotatePassword(
     // preparado se marca como fallido). Reintentar la rotación lo arregla (es idempotente).
     await db
       .update(managedDatabase)
-      .set({ error: `No se pudo rotar la contraseña (reintenta): ${message}`.slice(0, 1000) })
+      .set({
+        error: tr(
+          `No se pudo rotar la contraseña (reintenta): ${message}`,
+          `Could not rotate the password (try again): ${message}`,
+        ).slice(0, 1000),
+      })
       .where(eq(managedDatabase.projectId, projectId));
     if (deploymentId) {
       await db
         .update(deployment)
         .set({
           status: 'failed',
-          error: 'No se pudo rotar la contraseña de la BD',
+          error: tr(
+            'No se pudo rotar la contraseña de la BD',
+            'Could not rotate the database password',
+          ),
           finishedAt: new Date(),
         })
         .where(eq(deployment.id, deploymentId));

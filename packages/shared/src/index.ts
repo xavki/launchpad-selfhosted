@@ -4,6 +4,7 @@ export * from './deployment';
 export * from './dockerfile';
 export * from './env-vars';
 export * from './external-routes';
+export * from './i18n';
 export * from './managed-db';
 export * from './monitoring';
 export * from './project';

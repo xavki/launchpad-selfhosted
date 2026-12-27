@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState, type FormEvent } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Loader2, Pencil, Plus, Route, Trash2 } from 'lucide-react';
@@ -52,29 +53,35 @@ export function ExternalRoutesPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageHeading title="Rutas externas">
-          <Route className="size-5" /> Rutas externas
+        <PageHeading title={tr('Rutas externas', 'External routes')}>
+          <Route className="size-5" />
+          {tr(' Rutas externas', ' External routes')}
         </PageHeading>
         <Button onClick={() => setEditing('new')}>
-          <Plus /> Nueva ruta
+          <Plus />
+          {tr(' Nueva ruta', ' New route')}
         </Button>
       </div>
       <p className="text-muted-foreground text-sm">
-        Un subdominio de Launchpad que lleva a un servicio del servidor que no despliega Launchpad.
-        Caddy pone el HTTPS (certificado comodín) y reenvía por una red dedicada, a la que solo se
-        conecta Caddy por parte de Launchpad. Cada vez que Caddy recarga su configuración (un
-        deploy, un cambio de ruta) se cortan las conexiones largas en curso (SSE, WebSockets): los
-        clientes se reconectan solos.
+        {tr(
+          'Un subdominio de Launchpad que lleva a un servicio del servidor que no despliega Launchpad. Caddy pone el HTTPS (certificado comodín) y reenvía por una red dedicada, a la que solo se conecta Caddy por parte de Launchpad. Cada vez que Caddy recarga su configuración (un deploy, un cambio de ruta) se cortan las conexiones largas en curso (SSE, WebSockets): los clientes se reconectan solos.',
+          'A Launchpad subdomain that points to a service on the server that Launchpad does not deploy. Caddy provides HTTPS (wildcard certificate) and forwards over a dedicated network, which Caddy is the only part of Launchpad to join. Every time Caddy reloads its configuration (a deploy, a route change) long-lived connections (SSE, WebSockets) are cut: clients reconnect on their own.',
+        )}
       </p>
 
       {routes.isPending && (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Cargando rutas…
+          <Loader2 className="size-4 animate-spin" />
+          {tr(' Cargando rutas…', ' Loading routes…')}
         </p>
       )}
-      <QueryError query={routes}>No se pudieron cargar las rutas: </QueryError>
+      <QueryError query={routes}>
+        {tr('No se pudieron cargar las rutas: ', 'Could not load the routes: ')}
+      </QueryError>
       {routes.data?.length === 0 && (
-        <p className="text-muted-foreground text-sm">Todavía no hay rutas externas.</p>
+        <p className="text-muted-foreground text-sm">
+          {tr('Todavía no hay rutas externas.', 'No external routes yet.')}
+        </p>
       )}
       {routes.data?.map((r) => (
         <Card key={r.id}>
@@ -103,42 +110,59 @@ export function ExternalRoutesPage() {
                   variant="ghost"
                   size="icon"
                   onClick={() => setDeleting(r)}
-                  aria-label={`Borrar ${r.subdomain}`}
+                  aria-label={tr(`Borrar ${r.subdomain}`, `Delete ${r.subdomain}`)}
                 >
                   <Trash2 />
                 </Button>
               </div>
             </div>
             <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-              <dt className="text-muted-foreground">Destino</dt>
+              <dt className="text-muted-foreground">{tr('Destino', 'Target')}</dt>
               <dd className="font-mono break-all">
                 {r.upstreamHost}:{r.upstreamPort}
               </dd>
-              <dt className="text-muted-foreground">Red</dt>
+              <dt className="text-muted-foreground">{tr('Red', 'Network')}</dt>
               <dd className="font-mono break-all">
                 {r.networkName}
                 {r.networkSubnet ? ` (${r.networkSubnet})` : ''}
               </dd>
-              <dt className="text-muted-foreground">IP de Caddy</dt>
+              <dt className="text-muted-foreground">{tr('IP de Caddy', 'Caddy IP')}</dt>
               <dd className="font-mono break-words">
-                {r.caddyIp ?? 'pendiente (el worker crea la red)'}
+                {r.caddyIp ??
+                  tr(
+                    'pendiente (el worker crea la red)',
+                    'pending (the worker creates the network)',
+                  )}
               </dd>
             </dl>
             {r.error && <p className="text-destructive text-xs break-words">{r.error}</p>}
             <p className="text-muted-foreground text-xs break-words">
-              En el servicio de destino: declara <code>{r.networkName}</code> como red externa en su
-              compose y confía solo en <code>{r.caddyIp ?? 'la IP de Caddy'}</code> como proxy
-              (trusted_proxies) para tomar la IP del cliente de <code>X-Forwarded-For</code>.
+              {tr('En el servicio de destino: declara ', 'On the target service: declare ')}
+              <code>{r.networkName}</code>
+              {tr(
+                ' como red externa en su compose y confía solo en ',
+                ' as an external network in its compose file and trust only ',
+              )}
+              <code>{r.caddyIp ?? tr('la IP de Caddy', "Caddy's IP")}</code>
+              {tr(
+                ' como proxy (trusted_proxies) para tomar la IP del cliente de ',
+                ' as a proxy (trusted_proxies) to get the client IP from ',
+              )}
+              <code>X-Forwarded-For</code>.
             </p>
           </CardContent>
         </Card>
       ))}
 
       <section className="space-y-2">
-        <h2 className="text-lg font-medium">Registro de cambios</h2>
-        <QueryError query={audit}>No se pudo cargar el registro: </QueryError>
+        <h2 className="text-lg font-medium">{tr('Registro de cambios', 'Change log')}</h2>
+        <QueryError query={audit}>
+          {tr('No se pudo cargar el registro: ', 'Could not load the log: ')}
+        </QueryError>
         {audit.data?.length === 0 && (
-          <p className="text-muted-foreground text-sm">Sin cambios todavía.</p>
+          <p className="text-muted-foreground text-sm">
+            {tr('Sin cambios todavía.', 'No changes yet.')}
+          </p>
         )}
         {audit.data && audit.data.length > 0 && (
           <ul className="divide-y rounded-md border text-sm">
@@ -169,17 +193,17 @@ export function ExternalRoutesPage() {
 }
 
 function RouteStatus({ route }: { route: ExternalRoute }) {
-  if (route.error) return <Badge variant="destructive">no aplicada</Badge>;
+  if (route.error) return <Badge variant="destructive">{tr('no aplicada', 'not applied')}</Badge>;
   if (route.appliedAt)
     return (
       <Badge
         variant="secondary"
         className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
       >
-        activa
+        {tr('activa', 'active')}
       </Badge>
     );
-  return <Badge variant="secondary">pendiente</Badge>;
+  return <Badge variant="secondary">{tr('pendiente', 'pending')}</Badge>;
 }
 
 type FieldName = 'subdomain' | 'network' | 'upstreamHost' | 'upstreamPort';
@@ -188,23 +212,37 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 const FIELDS: { name: FieldName; label: string; placeholder: string; hint: string }[] = [
   {
     name: 'subdomain',
-    label: 'Subdominio',
+    label: tr('Subdominio', 'Subdomain'),
     placeholder: 'mi-servicio',
-    hint: 'Puede ser uno reservado para proyectos (RESERVED_SUBDOMAINS), nunca uno de la plataforma',
+    hint: tr(
+      'Puede ser uno reservado para proyectos (RESERVED_SUBDOMAINS), nunca uno de la plataforma',
+      "It can be one reserved for projects (RESERVED_SUBDOMAINS), never one of the platform's",
+    ),
   },
   {
     name: 'network',
-    label: 'Red dedicada',
+    label: tr('Red dedicada', 'Dedicated network'),
     placeholder: 'mi-servicio',
-    hint: 'Se crea como launchpad-ext-<nombre>; varias rutas pueden compartirla',
+    hint: tr(
+      'Se crea como launchpad-ext-<nombre>; varias rutas pueden compartirla',
+      'It is created as launchpad-ext-<name>; several routes can share it',
+    ),
   },
   {
     name: 'upstreamHost',
-    label: 'Contenedor de destino',
+    label: tr('Contenedor de destino', 'Target container'),
     placeholder: 'mi-servicio-proxy-1',
-    hint: 'Nombre (o alias) del contenedor en esa red. Nunca una IP ni un contenedor de Launchpad',
+    hint: tr(
+      'Nombre (o alias) del contenedor en esa red. Nunca una IP ni un contenedor de Launchpad',
+      'Name (or alias) of the container on that network. Never an IP or a Launchpad container',
+    ),
   },
-  { name: 'upstreamPort', label: 'Puerto', placeholder: '8080', hint: 'Puerto HTTP del destino' },
+  {
+    name: 'upstreamPort',
+    label: tr('Puerto', 'Port'),
+    placeholder: '8080',
+    hint: tr('Puerto HTTP del destino', 'HTTP port of the target'),
+  },
 ];
 
 function ExternalRouteFormDialog({
@@ -280,10 +318,14 @@ function ExternalRouteForm({ route, onDone }: { route?: ExternalRoute; onDone: (
   return (
     <form ref={form} onSubmit={onSubmit} noValidate className="space-y-4">
       <DialogHeader>
-        <DialogTitle>{route ? `Editar ${route.subdomain}` : 'Nueva ruta externa'}</DialogTitle>
+        <DialogTitle>
+          {route ? `Editar ${route.subdomain}` : tr('Nueva ruta externa', 'New external route')}
+        </DialogTitle>
         <DialogDescription>
-          El worker crea la red, conecta Caddy con su IP fija y aplica la ruta cuando el destino
-          esté conectado a la red.
+          {tr(
+            'El worker crea la red, conecta Caddy con su IP fija y aplica la ruta cuando el destino esté conectado a la red.',
+            'The worker creates the network, connects Caddy with its fixed IP and applies the route once the target is connected to the network.',
+          )}
         </DialogDescription>
       </DialogHeader>
       {FIELDS.map((field) => (
@@ -302,11 +344,11 @@ function ExternalRouteForm({ route, onDone }: { route?: ExternalRoute; onDone: (
       <ErrorText error={byField ? null : save.error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone} disabled={save.isPending}>
-          Cancelar
+          {tr('Cancelar', 'Cancel')}
         </Button>
         <Button type="submit" disabled={save.isPending}>
           {save.isPending && <Loader2 className="animate-spin" />}
-          {route ? 'Guardar cambios' : 'Crear ruta'}
+          {route ? tr('Guardar cambios', 'Save changes') : tr('Crear ruta', 'Create route')}
         </Button>
       </DialogFooter>
     </form>
@@ -333,17 +375,23 @@ function DeleteExternalRouteDialog({
     <ConfirmDialog
       open={route !== null}
       onClose={onClose}
-      title={`¿Borrar la ruta ${route?.subdomain}?`}
-      confirmLabel="Borrar"
+      title={tr(`¿Borrar la ruta ${route?.subdomain}?`, `Delete the route ${route?.subdomain}?`)}
+      confirmLabel={tr('Borrar', 'Delete')}
       destructive
       action={remove}
       onConfirm={() => route && remove.mutate(route.id)}
     >
-      <span className="break-all">{route?.url}</span> dejará de llevar a{' '}
+      <span className="break-all">{route?.url}</span>
+      {tr(' dejará de llevar a', ' will stop pointing to')}{' '}
       <span className="break-all">
         {route?.upstreamHost}:{route?.upstreamPort}
       </span>{' '}
-      (responderá 404). La red {route?.networkName} no se borra: el destino la usa en su compose.
+      {tr('(responderá 404). La red ', '(it will return 404). The network ')}
+      {route?.networkName}
+      {tr(
+        ' no se borra: el destino la usa en su compose.',
+        ' is not deleted: the target uses it in its compose file.',
+      )}
     </ConfirmDialog>
   );
 }

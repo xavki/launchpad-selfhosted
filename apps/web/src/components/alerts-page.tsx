@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Loader2, Send } from 'lucide-react';
 import { Link } from 'react-router';
@@ -29,28 +30,40 @@ export function AlertsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeading title="Alertas">
-        <Bell className="size-5" /> Alertas
+      <PageHeading title={tr('Alertas', 'Alerts')}>
+        <Bell className="size-5" />
+        {tr(' Alertas', ' Alerts')}
       </PageHeading>
       <Card>
         <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
           <div>
-            Discord: {status.isPending && <span className="text-muted-foreground">Cargando…</span>}
-            <QueryError query={status}>no se pudo comprobar: </QueryError>
+            Discord:{' '}
+            {status.isPending && (
+              <span className="text-muted-foreground">{tr('Cargando…', 'Loading…')}</span>
+            )}
+            <QueryError query={status}>
+              {tr('no se pudo comprobar: ', 'could not check: ')}
+            </QueryError>
             {status.data?.discordConfigured && (
               <Badge
                 variant="secondary"
                 className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
               >
-                configurado
+                {tr('configurado', 'configured')}
               </Badge>
             )}
             {status.data?.discordConfigured === false && (
               <>
-                <Badge variant="secondary">sin configurar</Badge>
+                <Badge variant="secondary">{tr('sin configurar', 'not configured')}</Badge>
                 <p className="text-muted-foreground mt-1 text-xs">
-                  Las alertas solo se ven aquí. Para recibirlas, pon la URL de un webhook de Discord
-                  en <code>DISCORD_WEBHOOK_URL</code>, en el <code>.env</code> del servidor.
+                  {tr(
+                    'Las alertas solo se ven aquí. Para recibirlas, pon la URL de un webhook de Discord en ',
+                    'Alerts are only visible here. To receive them, set a Discord webhook URL in ',
+                  )}
+                  <code>DISCORD_WEBHOOK_URL</code>
+                  {tr(', en el ', ", in the server's ")}
+                  <code>.env</code>
+                  {tr(' del servidor.', ' file.')}
                 </p>
               </>
             )}
@@ -61,25 +74,34 @@ export function AlertsPage() {
             onClick={() => test.mutate()}
             disabled={test.isPending || status.data?.discordConfigured !== true}
           >
-            {test.isPending ? <Loader2 className="animate-spin" /> : <Send />} Enviar prueba
+            {test.isPending ? <Loader2 className="animate-spin" /> : <Send />}
+            {tr(' Enviar prueba', ' Send test')}
           </Button>
         </CardContent>
       </Card>
       <ErrorText error={test.error} />
       {test.isSuccess && (
         <p role="status" className="text-muted-foreground text-sm">
-          Prueba encolada: aparecerá abajo en unos segundos.
+          {tr(
+            'Prueba encolada: aparecerá abajo en unos segundos.',
+            'Test queued: it will show up below in a few seconds.',
+          )}
         </p>
       )}
 
       {alerts.isPending && (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Cargando alertas…
+          <Loader2 className="size-4 animate-spin" />
+          {tr(' Cargando alertas…', ' Loading alerts…')}
         </p>
       )}
-      <QueryError query={alerts}>No se pudieron cargar las alertas: </QueryError>
+      <QueryError query={alerts}>
+        {tr('No se pudieron cargar las alertas: ', 'Could not load the alerts: ')}
+      </QueryError>
       {alerts.data?.length === 0 && (
-        <p className="text-muted-foreground text-sm">Todavía no hay alertas.</p>
+        <p className="text-muted-foreground text-sm">
+          {tr('Todavía no hay alertas.', 'No alerts yet.')}
+        </p>
       )}
       {alerts.data && alerts.data.length > 0 && (
         <ul className="divide-y rounded-md border text-sm">
@@ -94,7 +116,9 @@ export function AlertsPage() {
                     </Link>
                   ) : null}
                   {!a.delivered && (
-                    <span className="text-muted-foreground text-xs">no enviada a Discord</span>
+                    <span className="text-muted-foreground text-xs">
+                      {tr('no enviada a Discord', 'not sent to Discord')}
+                    </span>
                   )}
                 </span>
                 <span className="text-muted-foreground text-xs">{formatDate(a.createdAt)}</span>
@@ -103,7 +127,7 @@ export function AlertsPage() {
                 {a.message}{' '}
                 {a.deploymentId && (
                   <Link to={`/deployments/${a.deploymentId}`} className="underline">
-                    Ver el deploy
+                    {tr('Ver el deploy', 'View deploy')}
                   </Link>
                 )}
               </p>

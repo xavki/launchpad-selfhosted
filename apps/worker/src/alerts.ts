@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, desc, eq, gt, lt } from 'drizzle-orm';
 import { alert, describeError, project, type Db } from '@launchpad/db';
 import {
@@ -43,12 +44,12 @@ export interface AlerterOptions {
 }
 
 const TITLES: Record<AlertKind, string> = {
-  deploy_failed: 'Deploy fallido',
-  container_down: 'Contenedor caído',
-  restart_loop: 'Reinicios repetidos',
-  test: 'Alerta de prueba',
-  db_down: 'Base de datos caída',
-  backup_failed: 'Copia de seguridad fallida',
+  deploy_failed: tr('Deploy fallido', 'Deploy failed'),
+  container_down: tr('Contenedor caído', 'Container down'),
+  restart_loop: tr('Reinicios repetidos', 'Repeated restarts'),
+  test: tr('Alerta de prueba', 'Test alert'),
+  db_down: tr('Base de datos caída', 'Database down'),
+  backup_failed: tr('Copia de seguridad fallida', 'Backup failed'),
 };
 
 const MAX_MESSAGE_CHARS = 1000;
@@ -72,7 +73,12 @@ export class Alerter {
     const run = this.queue.then(() => this.process(input));
     this.queue = run.catch(() => {});
     return run.catch((error: unknown) => {
-      this.options.log?.(`alerta ${input.kind} no procesada: ${describeError(error)}`);
+      this.options.log?.(
+        tr(
+          `alerta ${input.kind} no procesada: ${describeError(error)}`,
+          `alert ${input.kind} not processed: ${describeError(error)}`,
+        ),
+      );
       return 'failed' as const;
     });
   }
@@ -130,7 +136,12 @@ export class Alerter {
     if (!this.options.webhookUrl) {
       await db
         .update(alert)
-        .set({ error: 'Discord sin configurar (DISCORD_WEBHOOK_URL)' })
+        .set({
+          error: tr(
+            'Discord sin configurar (DISCORD_WEBHOOK_URL)',
+            'Discord not configured (DISCORD_WEBHOOK_URL)',
+          ),
+        })
         .where(eq(alert.id, row!.id));
       return 'not-configured';
     }
@@ -140,7 +151,13 @@ export class Alerter {
       .update(alert)
       .set(error ? { error } : { delivered: true })
       .where(eq(alert.id, row!.id));
-    if (error) this.options.log?.(`alerta ${input.kind} no entregada: ${error}`);
+    if (error)
+      this.options.log?.(
+        tr(
+          `alerta ${input.kind} no entregada: ${error}`,
+          `alert ${input.kind} not delivered: ${error}`,
+        ),
+      );
     return error ? 'failed' : 'sent';
   }
 
@@ -182,7 +199,7 @@ export class Alerter {
 
   // Devuelve el motivo del fallo o null si se entregó. Un reintento (tras un 429 o un error).
   private async send(body: object): Promise<string | null> {
-    let lastError = 'error desconocido';
+    let lastError = tr('error desconocido', 'unknown error');
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await this.fetchImpl(this.options.webhookUrl!, {
@@ -192,7 +209,10 @@ export class Alerter {
           signal: AbortSignal.timeout(this.options.timeoutMs ?? 5000),
         });
         if (response.ok) return null;
-        lastError = `Discord respondió HTTP ${response.status}`;
+        lastError = tr(
+          `Discord respondió HTTP ${response.status}`,
+          `Discord answered HTTP ${response.status}`,
+        );
         if (response.status === 429) {
           const retry = Number(response.headers.get('retry-after') ?? '1');
           await sleep(Math.min(Number.isFinite(retry) ? retry * 1000 : 1000, 5000));
@@ -203,8 +223,8 @@ export class Alerter {
         // Sin el mensaje original: podría incluir la URL (que lleva el token del webhook).
         lastError =
           (error as Error).name === 'TimeoutError'
-            ? 'Discord no respondió a tiempo'
-            : 'Error de red';
+            ? tr('Discord no respondió a tiempo', 'Discord did not answer in time')
+            : tr('Error de red', 'Network error');
       }
       await sleep(1000);
     }

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { PassThrough } from 'node:stream';
 import type Docker from 'dockerode';
 import { and, eq } from 'drizzle-orm';
@@ -59,7 +60,10 @@ export class LineLimiter {
     if (second !== this.second) {
       if (this.dropped > 0) {
         out.push(
-          `[${this.dropped} líneas omitidas: la app escribió más de ${this.max} por segundo]`,
+          tr(
+            `[${this.dropped} líneas omitidas: la app escribió más de ${this.max} por segundo]`,
+            `[${this.dropped} lines omitted: the app wrote more than ${this.max} per second]`,
+          ),
         );
       }
       this.second = second;
@@ -149,7 +153,10 @@ export class AppLogManager {
       // Sin poder descifrar las variables no se pueden ocultar: mejor no mostrar nada.
       await this.write(
         key,
-        '[No se pueden mostrar los logs: no se pudieron cargar las variables del proyecto para ocultarlas]',
+        tr(
+          '[No se pueden mostrar los logs: no se pudieron cargar las variables del proyecto para ocultarlas]',
+          "[Logs cannot be shown: the project's variables could not be loaded to hide them]",
+        ),
       );
       return;
     }

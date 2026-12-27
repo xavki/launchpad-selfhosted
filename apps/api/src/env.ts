@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isIP } from 'node:net';
@@ -20,7 +21,12 @@ export function parseTrustedProxies(raw: string | undefined): string[] {
       prefix === undefined ||
       (/^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= maxPrefix);
     if (version === 0 || rest.length > 0 || !validPrefix) {
-      throw new Error(`"${item}" no es una IP o red concreta (se rechazan true, * y /0)`);
+      throw new Error(
+        tr(
+          `"${item}" no es una IP o red concreta (se rechazan true, * y /0)`,
+          `"${item}" is not a specific IP or network (true, * and /0 are rejected)`,
+        ),
+      );
     }
   }
   return items;
@@ -93,11 +99,17 @@ const envSchema = z.object({
   // Deben ser los mismos directorios que en el worker.
   BACKUPS_DIR: z
     .string()
-    .refine(isAbsolute, 'BACKUPS_DIR debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('BACKUPS_DIR debe ser una ruta absoluta', 'BACKUPS_DIR must be an absolute path'),
+    })
     .default(join(tmpdir(), 'launchpad-backups')),
   IMPORTS_DIR: z
     .string()
-    .refine(isAbsolute, 'IMPORTS_DIR debe ser una ruta absoluta')
+    .refine(isAbsolute, {
+      error: () =>
+        tr('IMPORTS_DIR debe ser una ruta absoluta', 'IMPORTS_DIR must be an absolute path'),
+    })
     .default(join(tmpdir(), 'launchpad-imports')),
   // Tamaño máximo de un dump subido para importar.
   IMPORT_MAX_MB: z.coerce.number().int().min(1).max(100_000).default(DEFAULT_IMPORT_MAX_MB),
@@ -108,11 +120,17 @@ export type Env = z.infer<typeof envSchema>;
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const result = envSchema
     .refine((env) => env.NODE_ENV !== 'production' || env.TRUST_PROXY.length > 0, {
-      message: 'En producción hay que indicar la IP o red de Caddy',
+      message: tr(
+        'En producción hay que indicar la IP o red de Caddy',
+        "In production you must set Caddy's IP or network",
+      ),
       path: ['TRUST_PROXY'],
     })
     .refine((env) => !env.MASTER_KEY_PREVIOUS || env.MASTER_KEY, {
-      message: 'MASTER_KEY_PREVIOUS solo tiene sentido junto a MASTER_KEY (la nueva)',
+      message: tr(
+        'MASTER_KEY_PREVIOUS solo tiene sentido junto a MASTER_KEY (la nueva)',
+        'MASTER_KEY_PREVIOUS only makes sense together with MASTER_KEY (the new one)',
+      ),
       path: ['MASTER_KEY_PREVIOUS'],
     })
     .refine(
@@ -120,7 +138,13 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
         !env.MASTER_KEY_PREVIOUS ||
         !env.MASTER_KEY ||
         !env.MASTER_KEY_PREVIOUS.equals(env.MASTER_KEY),
-      { message: 'MASTER_KEY_PREVIOUS es igual a MASTER_KEY', path: ['MASTER_KEY_PREVIOUS'] },
+      {
+        message: tr(
+          'MASTER_KEY_PREVIOUS es igual a MASTER_KEY',
+          'MASTER_KEY_PREVIOUS is the same as MASTER_KEY',
+        ),
+        path: ['MASTER_KEY_PREVIOUS'],
+      },
     )
     .safeParse(source);
   if (!result.success) {
@@ -128,7 +152,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const problems = result.error.issues
       .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
       .join('\n');
-    throw new Error(`Configuración de entorno inválida:\n${problems}`);
+    throw new Error(
+      tr(
+        `Configuración de entorno inválida:\n${problems}`,
+        `Invalid environment configuration:\n${problems}`,
+      ),
+    );
   }
   return result.data;
 }

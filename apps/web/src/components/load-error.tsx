@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Link } from 'react-router';
@@ -27,11 +28,11 @@ export function LoadError({
         </ErrorText>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="outline" onClick={onRetry}>
-            Reintentar
+            {tr('Reintentar', 'Retry')}
           </Button>
           {backToProjects && (
             <Button variant="outline" asChild>
-              <Link to="/">Volver a proyectos</Link>
+              <Link to="/">{tr('Volver a proyectos', 'Back to projects')}</Link>
             </Button>
           )}
         </div>

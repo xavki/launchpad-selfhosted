@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -35,7 +36,14 @@ function summary(
 
 function rethrowConflict(error: unknown): never {
   if (uniqueViolationConstraint(error) === 'external_route_subdomain_unique') {
-    throw new HttpError(409, 'CONFLICT', 'Ese subdominio ya tiene una ruta externa');
+    throw new HttpError(
+      409,
+      'CONFLICT',
+      tr(
+        'Ese subdominio ya tiene una ruta externa',
+        'That subdomain already has an external route',
+      ),
+    );
   }
   throw error;
 }
@@ -67,7 +75,12 @@ export const externalRouteRoutes: FastifyPluginAsync = async (app) => {
       .from(externalRoute)
       .innerJoin(externalNetwork, eq(externalNetwork.name, externalRoute.network))
       .where(eq(externalRoute.id, id));
-    if (!row) throw new HttpError(404, 'NOT_FOUND', 'Ruta externa no encontrada');
+    if (!row)
+      throw new HttpError(
+        404,
+        'NOT_FOUND',
+        tr('Ruta externa no encontrada', 'External route not found'),
+      );
     return toExternalRoute(row.route, row.subnet);
   }
 
@@ -75,7 +88,10 @@ export const externalRouteRoutes: FastifyPluginAsync = async (app) => {
     await app.deployQueue.enqueueExternalRoutes().catch((error: unknown) => {
       request.log.error(
         error,
-        'no se pudo avisar al worker (lo aplicará su reconciliación periódica)',
+        tr(
+          'no se pudo avisar al worker (lo aplicará su reconciliación periódica)',
+          'could not notify the worker (its periodic reconciliation will apply it)',
+        ),
       );
     });
   }
@@ -133,7 +149,12 @@ export const externalRouteRoutes: FastifyPluginAsync = async (app) => {
       .transaction(async (tx) => {
         await lockSubdomains(tx);
         const [before] = await tx.select().from(externalRoute).where(eq(externalRoute.id, id));
-        if (!before) throw new HttpError(404, 'NOT_FOUND', 'Ruta externa no encontrada');
+        if (!before)
+          throw new HttpError(
+            404,
+            'NOT_FOUND',
+            tr('Ruta externa no encontrada', 'External route not found'),
+          );
         if (input.subdomain && input.subdomain !== before.subdomain) {
           await assertNotProject(tx, input.subdomain);
         }
@@ -162,7 +183,12 @@ export const externalRouteRoutes: FastifyPluginAsync = async (app) => {
     const id = parseOrThrow(idSchema, (request.params as { id?: unknown }).id);
     await app.db.transaction(async (tx) => {
       const [row] = await tx.delete(externalRoute).where(eq(externalRoute.id, id)).returning();
-      if (!row) throw new HttpError(404, 'NOT_FOUND', 'Ruta externa no encontrada');
+      if (!row)
+        throw new HttpError(
+          404,
+          'NOT_FOUND',
+          tr('Ruta externa no encontrada', 'External route not found'),
+        );
       await tx
         .insert(externalRouteAudit)
         .values({ routeId: id, subdomain: row.subdomain, action: 'deleted', detail: summary(row) });

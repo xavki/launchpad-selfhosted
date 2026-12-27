@@ -1,10 +1,17 @@
+import { tr } from '@launchpad/shared';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { notifyManager, useQueryClient } from '@tanstack/react-query';
 import { WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-const STALE = 'No se pudieron actualizar los datos: se muestran los últimos recibidos.';
-const OFFLINE = 'Sin conexión: lo que falta se cargará al recuperarla.';
+const STALE = tr(
+  'No se pudieron actualizar los datos: se muestran los últimos recibidos.',
+  'Could not refresh the data: showing the last received.',
+);
+const OFFLINE = tr(
+  'Sin conexión: lo que falta se cargará al recuperarla.',
+  'Offline: the rest will load when the connection is back.',
+);
 
 // Aviso común a todas las páginas: algún dato en pantalla no se ha podido refrescar (la API se está
 // reiniciando, no hay conexión…) o, sin conexión, ni siquiera cargar. Lo que se veía sigue ahí —también los
@@ -40,7 +47,7 @@ export function StaleNotice() {
           <WifiOff className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">{notice}</span>
           <Button variant="outline" size="sm" className="text-foreground" onClick={retry}>
-            Reintentar
+            {tr('Reintentar', 'Retry')}
           </Button>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { externalRoute, project, type Db } from '@launchpad/db';
 import { HttpError } from './errors';
@@ -26,7 +27,11 @@ export async function assertNotExternalRoute(
         : eq(externalRoute.subdomain, subdomain),
     );
   if (row) {
-    throw new HttpError(409, 'CONFLICT', 'Ese subdominio lo usa una ruta externa');
+    throw new HttpError(
+      409,
+      'CONFLICT',
+      tr('Ese subdominio lo usa una ruta externa', 'That subdomain is used by an external route'),
+    );
   }
 }
 
@@ -36,6 +41,13 @@ export async function assertNotProject(tx: Tx, subdomain: string): Promise<void>
     .from(project)
     .where(eq(project.subdomain, subdomain));
   if (row) {
-    throw new HttpError(409, 'CONFLICT', `Ese subdominio lo usa el proyecto ${row.name}`);
+    throw new HttpError(
+      409,
+      'CONFLICT',
+      tr(
+        `Ese subdominio lo usa el proyecto ${row.name}`,
+        `That subdomain is used by project ${row.name}`,
+      ),
+    );
   }
 }

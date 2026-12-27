@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { rm } from 'node:fs/promises';
 import type { Queue } from 'bullmq';
 import { and, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
@@ -48,7 +49,10 @@ type Logger = (message: string) => void;
 const PENDING = ['waiting', 'delayed', 'prioritized'] as const;
 // En la vuelta periódica, margen para una operación que la API acaba de pedir y aún está encolando.
 const RECENT_MS = 60_000;
-const STOPPED = 'porque se detuvo el worker o la base de datos de Launchpad';
+const STOPPED = tr(
+  'porque se detuvo el worker o la base de datos de Launchpad',
+  "because the worker or Launchpad's database stopped",
+);
 // Intentos de volver a la copia previa antes de darla por perdida: uno por vuelta (cada minuto), y cada uno espera
 // hasta 90 s a que la BD arranque. Lo que lo impide suele ser pasajero: Docker se está reiniciando, o Postgres repasa
 // su registro tras un apagón. Se cuentan en memoria: si el worker se reinicia, vuelve a haber los mismos.
@@ -95,7 +99,12 @@ export async function recoverDbOperations(
       });
       if (done) recovered++;
     } catch (error) {
-      log(`recuperación: BD de ${projectId}: error: ${describeError(error)}`);
+      log(
+        tr(
+          `recuperación: BD de ${projectId}: error: ${describeError(error)}`,
+          `recovery: database of ${projectId}: error: ${describeError(error)}`,
+        ),
+      );
     }
   }
   return recovered;
@@ -160,18 +169,27 @@ async function recoverOne(
       if (job?.kind === 'db-import') {
         await rm(safeFile(deps.backup.importsDir, job.importId), { force: true }).catch(() => {});
       }
-      let state = 'No se había tocado la base de datos: sigue como estaba. Vuelve a intentarlo.';
+      let state = tr(
+        'No se había tocado la base de datos: sigue como estaba. Vuelve a intentarlo.',
+        'The database had not been touched: it is as it was. Try again.',
+      );
       if (row.undoBackupId) {
         state = await undo(deps, row, row.undoBackupId, log);
       } else if (await copySince(deps, row, what === 'restore' ? 'pre_restore' : 'pre_import')) {
         // Lo normal es que no se llegara a tocar, pero las versiones anteriores a la 1.0.0 no apuntaban qué
         // copia lo deshace: si era una de ellas, la BD puede haber quedado vacía.
-        state =
-          'Comprueba los datos: si falta algo, restaura la copia previa, que está en la lista.';
+        state = tr(
+          'Comprueba los datos: si falta algo, restaura la copia previa, que está en la lista.',
+          'Check the data: if anything is missing, restore the previous backup, which is in the list.',
+        );
       }
       // Si falló antes de llegar aquí, ya consta por qué (la API lo vacía al pedirla).
       const reason =
-        row.error ?? `La ${what === 'restore' ? 'restauración' : 'importación'} se interrumpió.`;
+        row.error ??
+        tr(
+          `La ${what === 'restore' ? 'restauración' : 'importación'} se interrumpió.`,
+          `The ${what === 'restore' ? 'restore' : 'import'} was interrupted.`,
+        );
       const error = `${reason} ${state}`;
       await endOperation(db, projectId, { error });
       await recordDbEvent(
@@ -184,7 +202,10 @@ async function recoverOne(
       break;
     }
     case 'upgrade': {
-      const error = `La actualización se interrumpió ${STOPPED}. Los datos están intactos: pulsa «Actualizar» otra vez.`;
+      const error = tr(
+        `La actualización se interrumpió ${STOPPED}. Los datos están intactos: pulsa «Actualizar» otra vez.`,
+        `The upgrade was interrupted ${STOPPED}. The data is intact: press «Upgrade» again.`,
+      );
       await endOperation(db, projectId, { error });
       await recordDbEvent(db, projectId, name, 'upgrade_failed', error);
       break;
@@ -195,12 +216,20 @@ async function recoverOne(
       await ensureDbContainer(deps, row)
         .then(() => waitDbReady(deps.docker, managedDbContainerName(projectId)))
         .catch((error: unknown) =>
-          log(`recuperación: la BD de ${name} no arranca: ${describeError(error)}`),
+          log(
+            tr(
+              `recuperación: la BD de ${name} no arranca: ${describeError(error)}`,
+              `recovery: the database of ${name} does not start: ${describeError(error)}`,
+            ),
+          ),
         );
       await rotatePassword(deps, projectId, job?.kind === 'db-rotate' ? job.deploymentId : null);
       break;
     case 'creating': {
-      const error = `La creación se interrumpió ${STOPPED}. Pulsa «Reintentar creación».`;
+      const error = tr(
+        `La creación se interrumpió ${STOPPED}. Pulsa «Reintentar creación».`,
+        `The creation was interrupted ${STOPPED}. Press «Retry creation».`,
+      );
       await db
         .update(managedDatabase)
         .set({ status: 'failed', error })
@@ -213,7 +242,12 @@ async function recoverOne(
       await recoverDelete(deps, row, name, job?.kind === 'db-delete' ? job : { finalBackup: true });
       break;
   }
-  log(`recuperación: BD de ${name}: «${what}» interrumpida, resuelta`);
+  log(
+    tr(
+      `recuperación: BD de ${name}: «${what}» interrumpida, resuelta`,
+      `recovery: database of ${name}: interrupted «${what}», resolved`,
+    ),
+  );
 }
 
 // Vuelve a la copia previa; antes arranca la BD, que puede estar parada o sin contenedor (el servidor se reinició a
@@ -234,7 +268,12 @@ async function undo(
     const failed = (failedUndos.get(projectId) ?? 0) + 1;
     failedUndos.set(projectId, failed);
     if (failed < UNDO_ATTEMPTS) throw error;
-    log(`recuperación: se da por perdida la BD de ${projectId}: ${describeError(error)}`);
+    log(
+      tr(
+        `recuperación: se da por perdida la BD de ${projectId}: ${describeError(error)}`,
+        `recovery: giving up on the database of ${projectId}: ${describeError(error)}`,
+      ),
+    );
     state = await recordDataLoss(deps, projectId, backupId);
   }
   failedUndos.delete(projectId);
@@ -251,11 +290,17 @@ async function recordDataLoss(deps: DbJobDeps, projectId: string, backupId: stri
       .where(eq(managedDatabase.projectId, projectId));
     await tx.update(databaseBackup).set({ expiresAt: null }).where(eq(databaseBackup.id, backupId));
   });
-  const state = `ATENCIÓN: no se pudo recuperar la copia previa automáticamente; está en la lista de copias (${backupId.slice(0, 8)}).`;
+  const state = tr(
+    `ATENCIÓN: no se pudo recuperar la copia previa automáticamente; está en la lista de copias (${backupId.slice(0, 8)}).`,
+    `WARNING: the previous backup could not be recovered automatically; it is in the list of backups (${backupId.slice(0, 8)}).`,
+  );
   await deps.alerter?.notify({
     projectId,
     kind: 'db_down',
-    message: `La base de datos puede estar vacía o incompleta. ${state} Restáurala desde el panel.`,
+    message: tr(
+      `La base de datos puede estar vacía o incompleta. ${state} Restáurala desde el panel.`,
+      `The database may be empty or incomplete. ${state} Restore it from the dashboard.`,
+    ),
   });
   return state;
 }
@@ -294,7 +339,10 @@ async function recoverDelete(
   const volume = await dbVolumeExists(docker, managedDbVolumeName(projectId));
   const missingCopy = finalBackup && !(await copySince(deps, row, 'final'));
   if (volume && (container || missingCopy)) {
-    const error = `El borrado se interrumpió ${STOPPED}: no se ha borrado nada. Vuelve a pedirlo.`;
+    const error = tr(
+      `El borrado se interrumpió ${STOPPED}: no se ha borrado nada. Vuelve a pedirlo.`,
+      `The deletion was interrupted ${STOPPED}: nothing has been deleted. Request it again.`,
+    );
     await db
       .update(managedDatabase)
       .set({ status: wasFailed ? 'failed' : 'ready', error })
@@ -307,7 +355,7 @@ async function recoverDelete(
 
 async function failBackup(deps: DbJobDeps, copy: DatabaseBackupRow) {
   const { db } = deps;
-  const error = `La copia se interrumpió ${STOPPED}`;
+  const error = tr(`La copia se interrumpió ${STOPPED}`, `The backup was interrupted ${STOPPED}`);
   await rm(safeFile(deps.backup.backupsDir, copy.id), { force: true }).catch(() => {});
   await db
     .update(databaseBackup)
@@ -317,6 +365,9 @@ async function failBackup(deps: DbJobDeps, copy: DatabaseBackupRow) {
   await deps.alerter?.notify({
     projectId: copy.projectId,
     kind: 'backup_failed',
-    message: `Copia de seguridad (${copy.kind}) de ${copy.projectName}: ${error}.`,
+    message: tr(
+      `Copia de seguridad (${copy.kind}) de ${copy.projectName}: ${error}.`,
+      `Backup (${copy.kind}) of ${copy.projectName}: ${error}.`,
+    ),
   });
 }

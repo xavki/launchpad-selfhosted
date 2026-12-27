@@ -1,3 +1,4 @@
+import { getLang } from '@launchpad/shared';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -32,6 +33,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+document.documentElement.lang = getLang();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

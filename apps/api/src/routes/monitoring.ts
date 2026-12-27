@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { ServerResponse } from 'node:http';
 import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
@@ -68,7 +69,8 @@ export const monitoringRoutes: FastifyPluginAsync<MonitoringOptions> = async (ap
       .select({ id: project.id })
       .from(project)
       .where(eq(project.id, projectId));
-    if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+    if (!proj)
+      throw new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
     const [dep] = await app.db
       .select({ id: deployment.id })
       .from(deployment)
@@ -102,9 +104,18 @@ export const monitoringRoutes: FastifyPluginAsync<MonitoringOptions> = async (ap
   app.get('/projects/:id/app-logs', async (request, reply) => {
     const id = parseOrThrow(projectIdSchema, (request.params as { id?: unknown }).id);
     const running = await runningDeployment(id);
-    if (!running) throw new HttpError(409, 'NOT_RUNNING', 'El proyecto no está en marcha');
+    if (!running)
+      throw new HttpError(
+        409,
+        'NOT_RUNNING',
+        tr('El proyecto no está en marcha', 'The project is not running'),
+      );
     if (openStreams.size >= maxConcurrent) {
-      throw new HttpError(429, 'TOO_MANY_STREAMS', 'Demasiados visores de logs abiertos');
+      throw new HttpError(
+        429,
+        'TOO_MANY_STREAMS',
+        tr('Demasiados visores de logs abiertos', 'Too many log viewers open'),
+      );
     }
     const deploymentId = running.id;
     const interestKey = appLogInterestKey(deploymentId);
@@ -163,7 +174,11 @@ export const monitoringRoutes: FastifyPluginAsync<MonitoringOptions> = async (ap
         }
       }
     } catch (error) {
-      if (!closed) request.log.error(error, 'error en el stream de logs de la app');
+      if (!closed)
+        request.log.error(
+          error,
+          tr('error en el stream de logs de la app', 'error in the app log stream'),
+        );
     } finally {
       openStreams.delete(close);
       close();
@@ -202,11 +217,17 @@ export const monitoringRoutes: FastifyPluginAsync<MonitoringOptions> = async (ap
     try {
       await app.deployQueue.enqueueAlertTest();
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar la alerta de prueba');
+      request.log.error(
+        error,
+        tr('no se pudo encolar la alerta de prueba', 'could not enqueue the test alert'),
+      );
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
     return reply.status(202).send({ status: 'queued' });

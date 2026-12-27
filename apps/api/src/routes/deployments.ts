@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, desc, eq, getTableColumns, gt } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { deployment, project, type DeploymentRow } from '@launchpad/db';
@@ -46,7 +47,8 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
   app.post('/projects/:id/deployments', async (request, reply) => {
     const projectId = parseOrThrow(projectIdSchema, idParam(request.params));
     const [proj] = await app.db.select().from(project).where(eq(project.id, projectId));
-    if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+    if (!proj)
+      throw new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
     await assertDatabaseNotBeingReplaced(app.db, projectId);
 
     // El índice único parcial de la BD impide dos deploys activos del mismo proyecto, incluso con
@@ -67,7 +69,10 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
           throw new HttpError(
             409,
             'DEPLOY_IN_PROGRESS',
-            'Ya hay un deploy en curso para este proyecto',
+            tr(
+              'Ya hay un deploy en curso para este proyecto',
+              'There is already a deploy in progress for this project',
+            ),
           );
         }
         throw error;
@@ -78,19 +83,25 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
     } catch (error) {
       // Si Redis no está disponible, el deploy no se queda "en cola" para siempre bloqueando el
       // proyecto: se marca como fallido y se puede volver a intentar.
-      request.log.error(error, 'no se pudo encolar el deploy');
+      request.log.error(error, tr('no se pudo encolar el deploy', 'could not enqueue the deploy'));
       await app.db
         .update(deployment)
         .set({
           status: 'failed',
-          error: 'No se pudo encolar el build (cola no disponible)',
+          error: tr(
+            'No se pudo encolar el build (cola no disponible)',
+            'Could not enqueue the build (queue not available)',
+          ),
           finishedAt: new Date(),
         })
         .where(eq(deployment.id, row!.id));
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola de builds no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola de builds no está disponible. Reintenta en un momento.',
+          'The build queue is not available. Try again in a moment.',
+        ),
       );
     }
 
@@ -103,7 +114,8 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
       .select({ id: project.id })
       .from(project)
       .where(eq(project.id, projectId));
-    if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+    if (!proj)
+      throw new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
     const rows = await app.db
       .select(publicColumns)
       .from(deployment)
@@ -116,7 +128,7 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
   app.get('/deployments/:id', async (request) => {
     const id = parseOrThrow(deploymentIdSchema, idParam(request.params));
     const [row] = await app.db.select(publicColumns).from(deployment).where(eq(deployment.id, id));
-    if (!row) throw new HttpError(404, 'NOT_FOUND', 'Deploy no encontrado');
+    if (!row) throw new HttpError(404, 'NOT_FOUND', tr('Deploy no encontrado', 'Deploy not found'));
     return toDeployment(row);
   });
 
@@ -128,23 +140,34 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
   app.post('/deployments/:id/rollback', async (request, reply) => {
     const id = parseOrThrow(deploymentIdSchema, idParam(request.params));
     const [source] = await app.db.select().from(deployment).where(eq(deployment.id, id));
-    if (!source) throw new HttpError(404, 'NOT_FOUND', 'Deploy no encontrado');
+    if (!source)
+      throw new HttpError(404, 'NOT_FOUND', tr('Deploy no encontrado', 'Deploy not found'));
     // Elegibles: versiones que llegaron a estar en marcha, con imagen, y que no son la actual.
     if (source.status === 'running') {
-      throw new HttpError(422, 'ALREADY_CURRENT', 'Esa versión ya es la que está en marcha');
+      throw new HttpError(
+        422,
+        'ALREADY_CURRENT',
+        tr('Esa versión ya es la que está en marcha', 'That version is already the one running'),
+      );
     }
     if (source.status !== 'stopped' || !source.runningAt || !source.imageTag) {
       throw new HttpError(
         422,
         'NOT_ROLLBACKABLE',
-        'Solo se puede volver a versiones que estuvieron en marcha',
+        tr(
+          'Solo se puede volver a versiones que estuvieron en marcha',
+          'You can only go back to versions that have been running',
+        ),
       );
     }
     if (source.imageRemovedAt) {
       throw new HttpError(
         422,
         'IMAGE_REMOVED',
-        'La imagen de esa versión ya se borró en la limpieza automática',
+        tr(
+          'La imagen de esa versión ya se borró en la limpieza automática',
+          'The image of that version has already been removed by the automatic cleanup',
+        ),
       );
     }
     await assertDatabaseNotBeingReplaced(app.db, source.projectId);
@@ -189,7 +212,10 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
         throw new HttpError(
           409,
           'DEPLOY_IN_PROGRESS',
-          'Ya hay un deploy en curso para este proyecto',
+          tr(
+            'Ya hay un deploy en curso para este proyecto',
+            'There is already a deploy in progress for this project',
+          ),
         );
       }
       throw error;
@@ -198,13 +224,19 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
       await app.deployQueue.enqueue(created.id);
     } catch (error) {
       // El rollback no se va a hacer: ni se queda el deploy automático en pausa ni se pierde el push pendiente.
-      request.log.error(error, 'no se pudo encolar el rollback');
+      request.log.error(
+        error,
+        tr('no se pudo encolar el rollback', 'could not enqueue the rollback'),
+      );
       await app.db.transaction(async (tx) => {
         await tx
           .update(deployment)
           .set({
             status: 'failed',
-            error: 'No se pudo encolar el rollback (cola no disponible)',
+            error: tr(
+              'No se pudo encolar el rollback (cola no disponible)',
+              'Could not enqueue the rollback (queue not available)',
+            ),
             finishedAt: new Date(),
           })
           .where(eq(deployment.id, created.id));
@@ -213,7 +245,10 @@ export const deploymentRoutes: FastifyPluginAsync<DeploymentRoutesOptions> = asy
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
     // Fase 9: ¿hubo releases (migraciones) después de la versión de destino? El rollback no las deshace.

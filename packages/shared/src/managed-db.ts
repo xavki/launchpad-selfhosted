@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 import { envVarNameIssue, envVarNameSchema } from './env-vars';
 import { METRICS_SERIES_POINTS, METRICS_TTL_SECONDS } from './monitoring';
@@ -42,8 +43,8 @@ export const MANAGED_DB_FLAVORS: Record<DbFlavor, DbFlavorSpec> = {
     uid: 70,
     major: MANAGED_DB_MAJOR,
     superuserExtensions: [],
-    label: 'PostgreSQL 17',
-    hint: 'La opción normal.',
+    label: tr('PostgreSQL 17', 'PostgreSQL 17'),
+    hint: tr('La opción normal.', 'The normal option.'),
   },
   pgvector: {
     image: MANAGED_DB_PGVECTOR_IMAGE,
@@ -54,8 +55,11 @@ export const MANAGED_DB_FLAVORS: Record<DbFlavor, DbFlavorSpec> = {
     // pgvector no es «trusted»: el worker la crea en la BD de la app; la app la usa con CREATE EXTENSION IF
     // NOT EXISTS (no hace nada si ya existe) y no puede borrarla ni modificarla.
     superuserExtensions: ['vector'],
-    label: 'PostgreSQL 17 + pgvector',
-    hint: 'Para apps con búsqueda por vectores o IA (extensión vector ya instalada). No se puede cambiar de tipo después.',
+    label: tr('PostgreSQL 17 + pgvector', 'PostgreSQL 17 + pgvector'),
+    hint: tr(
+      'Para apps con búsqueda por vectores o IA (extensión vector ya instalada). No se puede cambiar de tipo después.',
+      'For apps with vector search or AI (vector extension already installed). The type cannot be changed later.',
+    ),
   },
 };
 
@@ -230,7 +234,7 @@ export {
 // ── Validación ────────────────────────────────────────────────────────────────
 
 const dbEnvNameSchema = envVarNameSchema.refine((name) => !envVarNameIssue(name, 'runtime'), {
-  message: 'Nombre reservado',
+  message: tr('Nombre reservado', 'Reserved name'),
 });
 
 export const createDatabaseSchema = z.strictObject({
@@ -242,7 +246,9 @@ export const createDatabaseSchema = z.strictObject({
 
 export const updateDatabaseSchema = z
   .strictObject({ inject: z.boolean().optional(), envName: dbEnvNameSchema.optional() })
-  .refine((v) => v.inject !== undefined || v.envName !== undefined, 'Nada que cambiar');
+  .refine((v) => v.inject !== undefined || v.envName !== undefined, {
+    error: () => tr('Nada que cambiar', 'Nothing to change'),
+  });
 
 // Borrar (la BD o el proyecto entero si tiene BD): escribir el nombre del proyecto y decidir la copia.
 export const confirmDeleteSchema = z.strictObject({
@@ -334,16 +340,27 @@ export function dumpVersionIssue(
   const newest = Math.max(versions.from ?? 0, versions.by ?? 0);
   if (newest > target) {
     return (
-      `El dump es de PostgreSQL ${newest} y la BD gestionada es PostgreSQL ${target}: no se puede importar ` +
-      `un dump de una versión mayor más nueva. Genera el dump con pg_dump ${target} desde la BD de origen ` +
-      `o usa una BD de origen de versión ${target} o anterior.`
+      tr(
+        `El dump es de PostgreSQL ${newest} y la BD gestionada es PostgreSQL ${target}: no se puede importar `,
+        `The dump is from PostgreSQL ${newest} and the managed database is PostgreSQL ${target}: it cannot import `,
+      ) +
+      tr(
+        `un dump de una versión mayor más nueva. Genera el dump con pg_dump ${target} desde la BD de origen `,
+        `a dump from a newer major version. Generate the dump with pg_dump ${target} from the source database `,
+      ) +
+      tr(
+        `o usa una BD de origen de versión ${target} o anterior.`,
+        `or use a source database of version ${target} or older.`,
+      )
     );
   }
   return null;
 }
 
-export const DUMP_FORMAT_ADVICE =
-  'Genera el dump en el formato propio de pg_dump: pg_dump -Fc --no-owner --no-acl -d <bd> > copia.dump';
+export const DUMP_FORMAT_ADVICE = tr(
+  'Genera el dump en el formato propio de pg_dump: pg_dump -Fc --no-owner --no-acl -d <bd> > copia.dump',
+  "Generate the dump in pg_dump's custom format: pg_dump -Fc --no-owner --no-acl -d <db> > backup.dump",
+);
 
 // Si la importación falla por órdenes que exigen superusuario o cambiar de dueño, el mensaje explica cómo
 // generar el dump correctamente.
@@ -355,8 +372,14 @@ export function restoreErrorHint(stderr: string): string | null {
     )
   ) {
     return (
-      'El dump usa la extensión vector (pgvector) y esta BD es «PostgreSQL 17», sin pgvector. ' +
-      'Crea la BD como «PostgreSQL 17 + pgvector» para importarlo.'
+      tr(
+        'El dump usa la extensión vector (pgvector) y esta BD es «PostgreSQL 17», sin pgvector. ',
+        'The dump uses the vector extension (pgvector) and this database is «PostgreSQL 17», without pgvector. ',
+      ) +
+      tr(
+        'Crea la BD como «PostgreSQL 17 + pgvector» para importarlo.',
+        'Create the database as «PostgreSQL 17 + pgvector» to import it.',
+      )
     );
   }
   if (
@@ -365,8 +388,14 @@ export function restoreErrorHint(stderr: string): string | null {
     )
   ) {
     return (
-      'El dump contiene órdenes que necesitan superusuario o cambiar de dueño (ALTER ... OWNER, GRANT, ' +
-      'roles...). La BD gestionada importa con un usuario sin privilegios. ' +
+      tr(
+        'El dump contiene órdenes que necesitan superusuario o cambiar de dueño (ALTER ... OWNER, GRANT, ',
+        'The dump contains commands that need a superuser or change ownership (ALTER ... OWNER, GRANT, ',
+      ) +
+      tr(
+        'roles...). La BD gestionada importa con un usuario sin privilegios. ',
+        'roles...). The managed database imports as an unprivileged user. ',
+      ) +
       DUMP_FORMAT_ADVICE
     );
   }

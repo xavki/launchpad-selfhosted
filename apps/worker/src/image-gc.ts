@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { deployment, describeError, type Db } from '@launchpad/db';
@@ -143,7 +144,12 @@ export async function cleanupImages(deps: ImageGcDeps): Promise<ImageGcResult> {
       removedTags.push(tag);
     } catch (error) {
       skipped++;
-      log(`limpieza: no se pudo borrar ${tag}: ${errorText(error)}`);
+      log(
+        tr(
+          `limpieza: no se pudo borrar ${tag}: ${errorText(error)}`,
+          `cleanup: could not delete ${tag}: ${errorText(error)}`,
+        ),
+      );
     }
   }
   for (const id of plan.removeIds) {
@@ -152,7 +158,12 @@ export async function cleanupImages(deps: ImageGcDeps): Promise<ImageGcResult> {
       removed++;
     } catch (error) {
       skipped++;
-      log(`limpieza: no se pudo borrar la imagen sin tag ${id.slice(0, 19)}: ${errorText(error)}`);
+      log(
+        tr(
+          `limpieza: no se pudo borrar la imagen sin tag ${id.slice(0, 19)}: ${errorText(error)}`,
+          `cleanup: could not delete the untagged image ${id.slice(0, 19)}: ${errorText(error)}`,
+        ),
+      );
     }
   }
   if (removedTags.length > 0) {
@@ -170,10 +181,21 @@ export async function cleanupImages(deps: ImageGcDeps): Promise<ImageGcResult> {
       { onLine: () => {} },
     );
     cachePruned = result.code === 0;
-    if (!cachePruned) log(`limpieza: docker buildx prune terminó con código ${result.code}`);
+    if (!cachePruned)
+      log(
+        tr(
+          `limpieza: docker buildx prune terminó con código ${result.code}`,
+          `cleanup: docker buildx prune ended with code ${result.code}`,
+        ),
+      );
   }
   if (removed > 0 || skipped > 0) {
-    log(`limpieza de imágenes: ${removed} borradas, ${skipped} pendientes`);
+    log(
+      tr(
+        `limpieza de imágenes: ${removed} borradas, ${skipped} pendientes`,
+        `image cleanup: ${removed} deleted, ${skipped} pending`,
+      ),
+    );
   }
   return { removed, skipped, cachePruned };
 }

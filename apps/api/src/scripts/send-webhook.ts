@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -50,7 +51,10 @@ const body =
         deleted: false,
         forced: false,
         commits: [],
-        head_commit: { id: values.after, message: 'Prueba manual de webhook' },
+        head_commit: {
+          id: values.after,
+          message: tr('Prueba manual de webhook', 'Manual webhook test'),
+        },
         pusher: { name: 'manual' },
         repository: { full_name: values.repo },
       });

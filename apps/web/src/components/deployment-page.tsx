@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -46,7 +47,8 @@ export function DeploymentPage() {
   if (deployment.isPending) {
     return (
       <div className="text-muted-foreground flex items-center justify-center gap-2 py-16">
-        <Loader2 className="animate-spin" /> Cargando deploy…
+        <Loader2 className="animate-spin" />
+        {tr(' Cargando deploy…', ' Loading deploy…')}
       </div>
     );
   }
@@ -64,7 +66,11 @@ export function DeploymentPage() {
   const d = deployment.data;
   const duration = formatDuration(d.startedAt, d.finishedAt);
   const projectName = project.data?.name;
-  const title = ['Deploy', d.commitSha?.slice(0, 7), projectName && `de ${projectName}`]
+  const title = [
+    'Deploy',
+    d.commitSha?.slice(0, 7),
+    projectName && tr(`de ${projectName}`, `of ${projectName}`),
+  ]
     .filter(Boolean)
     .join(' ');
 
@@ -81,7 +87,7 @@ export function DeploymentPage() {
         to={`/projects/${d.projectId}`}
         className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
       >
-        <ArrowLeft className="size-4" /> {projectName ?? 'Proyecto'}
+        <ArrowLeft className="size-4" /> {projectName ?? tr('Proyecto', 'Project')}
       </Link>
 
       <div className="space-y-2">
@@ -104,25 +110,39 @@ export function DeploymentPage() {
             </span>
           )}
           <span>{formatDate(d.createdAt)}</span>
-          {duration && <span>Duración: {duration}</span>}
+          {duration && (
+            <span>
+              {tr('Duración: ', 'Duration: ')}
+              {duration}
+            </span>
+          )}
         </div>
         {d.imageTag && (
           <p className="text-muted-foreground text-sm">
             <Box className="mr-1 inline size-3.5" />
-            Imagen: <code className="text-foreground break-all">{d.imageTag}</code> · puerto{' '}
-            {d.port}
+            {tr('Imagen: ', 'Image: ')}
+            <code className="text-foreground break-all">{d.imageTag}</code>
+            {tr(' · puerto', ' · port')} {d.port}
             {d.buildTarget && (
               <>
                 {' '}
-                · etapa <code className="text-foreground">{d.buildTarget}</code>
+                {tr('· etapa ', '· stage ')}
+                <code className="text-foreground">{d.buildTarget}</code>
               </>
             )}
-            {d.imageRemovedAt && <> · borrada en la limpieza ({formatDate(d.imageRemovedAt)})</>}
+            {d.imageRemovedAt && (
+              <>
+                {tr(' · borrada en la limpieza (', ' · removed by cleanup (')}
+                {formatDate(d.imageRemovedAt)})
+              </>
+            )}
           </p>
         )}
         {d.cpus !== null && d.memoryMb !== null && (
           <p className="text-muted-foreground flex items-center gap-1 text-sm">
-            <Gauge className="size-3.5" /> CPU {formatNumber(d.cpus)} · RAM {d.memoryMb} MB
+            <Gauge className="size-3.5" /> CPU {formatNumber(d.cpus)}
+            {tr(' · RAM ', ' · RAM ')}
+            {d.memoryMb} MB
             {d.deployStrategy && <> · {STRATEGY_LABELS[d.deployStrategy]}</>}
           </p>
         )}
@@ -139,49 +159,56 @@ export function DeploymentPage() {
             {d.releaseTarget && (
               <>
                 {' '}
-                (etapa <code className="text-foreground">{d.releaseTarget}</code>)
+                {tr('(etapa ', '(stage ')}
+                <code className="text-foreground">{d.releaseTarget}</code>)
               </>
             )}
             :{' '}
             <code className="text-foreground">
-              {d.releaseCommand ? JSON.stringify(d.releaseCommand) : 'CMD de la imagen'}
+              {d.releaseCommand
+                ? JSON.stringify(d.releaseCommand)
+                : tr('CMD de la imagen', 'image CMD')}
             </code>{' '}
             — {releaseSummary(d)}
           </p>
         )}
         <p className="text-muted-foreground text-sm">
-          Origen: {d.trigger === 'manual' && 'manual (panel)'}
+          {tr('Origen: ', 'Source: ')}
+          {d.trigger === 'manual' && tr('manual (panel)', 'manual (dashboard)')}
           {d.trigger === 'webhook' && (
             <>
-              push a GitHub
+              {tr('push a GitHub', 'push to GitHub')}
               {d.webhookAfterSha && (
                 <>
                   {' '}
-                  (anunciado <code>{d.webhookAfterSha.slice(0, 7)}</code>; se construye el HEAD de
-                  la rama)
+                  {tr('(anunciado ', '(announced ')}
+                  <code>{d.webhookAfterSha.slice(0, 7)}</code>
+                  {tr('; se construye el HEAD de la rama)', '; the branch HEAD is built)')}
                 </>
               )}
             </>
           )}
           {d.trigger === 'rollback' && d.sourceDeploymentId && (
             <>
-              rollback a{' '}
+              {tr('rollback a', 'rollback to')}{' '}
               <Link
                 to={`/deployments/${d.sourceDeploymentId}`}
                 className="hover:text-foreground underline"
               >
-                la versión {d.sourceDeploymentId.slice(0, 8)}
+                {tr('la versión ', 'version ')}
+                {d.sourceDeploymentId.slice(0, 8)}
               </Link>
             </>
           )}
           {d.trigger === 'env' && d.sourceDeploymentId && (
             <>
-              configuración aplicada a la imagen de{' '}
+              {tr('configuración aplicada a la imagen de', 'configuration applied to the image of')}{' '}
               <Link
                 to={`/deployments/${d.sourceDeploymentId}`}
                 className="hover:text-foreground underline"
               >
-                la versión {d.sourceDeploymentId.slice(0, 8)}
+                {tr('la versión ', 'version ')}
+                {d.sourceDeploymentId.slice(0, 8)}
               </Link>
             </>
           )}

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 import type { DeployStrategy, ProjectType } from './project';
 
@@ -60,7 +61,9 @@ export type DeploymentTrigger = (typeof DEPLOYMENT_TRIGGERS)[number];
 export const RELEASE_STATUSES = ['succeeded', 'failed', 'timeout'] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
-export const deploymentIdSchema = z.uuid('Id de deploy inválido');
+export const deploymentIdSchema = z.uuid({
+  error: () => tr('Id de deploy inválido', 'Invalid deploy id'),
+});
 
 // Forma pública de un deploy (sin el log completo, que puede ocupar megas y va por su propio endpoint).
 export interface Deployment {

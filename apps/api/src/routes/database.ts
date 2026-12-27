@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
@@ -66,7 +67,10 @@ export function envConflictError(name: string): HttpError {
   return new HttpError(
     409,
     'ENV_CONFLICT',
-    `Ya existe una variable ${name} en el proyecto. Bórrala o elige otro nombre para la URL de la BD gestionada: nunca se pisan en silencio.`,
+    tr(
+      `Ya existe una variable ${name} en el proyecto. Bórrala o elige otro nombre para la URL de la BD gestionada: nunca se pisan en silencio.`,
+      `The project already has a variable named ${name}. Delete it or choose another name for the managed database URL: they are never silently overwritten.`,
+    ),
   );
 }
 
@@ -80,7 +84,11 @@ export async function managedDbEnvName(db: Db | Tx, projectId: string): Promise<
 }
 
 function noDatabase(): HttpError {
-  return new HttpError(404, 'NO_DATABASE', 'Este proyecto no tiene base de datos gestionada');
+  return new HttpError(
+    404,
+    'NO_DATABASE',
+    tr('Este proyecto no tiene base de datos gestionada', 'This project has no managed database'),
+  );
 }
 
 async function bumpRuntime(tx: Tx, projectId: string) {
@@ -106,14 +114,22 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
   function requireKeys() {
     const keys = keyringFromEnv(app.env);
     if (!keys) {
-      throw new HttpError(503, 'MASTER_KEY_MISSING', 'Falta MASTER_KEY en el entorno de la API');
+      throw new HttpError(
+        503,
+        'MASTER_KEY_MISSING',
+        tr(
+          'Falta MASTER_KEY en el entorno de la API',
+          'MASTER_KEY is missing from the API environment',
+        ),
+      );
     }
     return keys;
   }
 
   async function loadProject(id: string) {
     const [proj] = await app.db.select().from(project).where(eq(project.id, id));
-    if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+    if (!proj)
+      throw new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
     return proj;
   }
 
@@ -134,11 +150,17 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
     try {
       await app.deployQueue.enqueueDb(data);
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar la operación de la BD');
+      request.log.error(
+        error,
+        tr('no se pudo encolar la operación de la BD', 'could not enqueue the database operation'),
+      );
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
   }
@@ -216,10 +238,18 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
     await loadProject(id);
     const row = await loadDb(id);
     if (row.status !== 'ready') {
-      throw new HttpError(409, 'NOT_READY', 'La base de datos no está lista');
+      throw new HttpError(
+        409,
+        'NOT_READY',
+        tr('La base de datos no está lista', 'The database is not ready'),
+      );
     }
     if (openLogStreams.size >= maxConcurrentLogs) {
-      throw new HttpError(429, 'TOO_MANY_STREAMS', 'Demasiados visores de logs abiertos');
+      throw new HttpError(
+        429,
+        'TOO_MANY_STREAMS',
+        tr('Demasiados visores de logs abiertos', 'Too many log viewers open'),
+      );
     }
     const interestKey = dbLogInterestKey(id);
     const streamKey = dbLogStreamKey(id);
@@ -275,7 +305,11 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
         }
       }
     } catch (error) {
-      if (!closed) request.log.error(error, 'error en el stream de logs de la BD');
+      if (!closed)
+        request.log.error(
+          error,
+          tr('error en el stream de logs de la BD', 'error in the database log stream'),
+        );
     } finally {
       openLogStreams.delete(close);
       close();
@@ -296,7 +330,8 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
         .from(project)
         .where(eq(project.id, id))
         .for('update');
-      if (!proj) throw new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+      if (!proj)
+        throw new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
       const [existing] = await tx
         .select({ id: managedDatabase.projectId })
         .from(managedDatabase)
@@ -305,7 +340,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
         throw new HttpError(
           409,
           'DATABASE_EXISTS',
-          'Este proyecto ya tiene base de datos gestionada',
+          tr(
+            'Este proyecto ya tiene base de datos gestionada',
+            'This project already has a managed database',
+          ),
         );
       }
       if (input.inject) await assertNoEnvVar(tx, id, input.envName);
@@ -325,12 +363,18 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
     try {
       await app.deployQueue.enqueueDb({ kind: 'db-create', projectId: id });
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar la creación de la BD');
+      request.log.error(
+        error,
+        tr('no se pudo encolar la creación de la BD', 'could not enqueue the database creation'),
+      );
       await app.db.delete(managedDatabase).where(eq(managedDatabase.projectId, id));
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
     return reply.status(202).send({ database: await toInfo(await loadDb(id)) });
@@ -346,7 +390,12 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       .set({ status: 'creating', error: null })
       .where(and(eq(managedDatabase.projectId, id), eq(managedDatabase.status, 'failed')))
       .returning({ id: managedDatabase.projectId });
-    if (!claimed) throw new HttpError(409, 'NOT_FAILED', 'La base de datos no ha fallado');
+    if (!claimed)
+      throw new HttpError(
+        409,
+        'NOT_FAILED',
+        tr('La base de datos no ha fallado', 'The database has not failed'),
+      );
     try {
       await enqueue(request, { kind: 'db-create', projectId: id });
     } catch (error) {
@@ -383,7 +432,9 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       projectId: id,
       projectName: proj.name,
       kind: 'injection_changed',
-      detail: inject ? `Inyectada como ${envName}` : 'No se inyecta',
+      detail: inject
+        ? tr(`Inyectada como ${envName}`, `Injected as ${envName}`)
+        : tr('No se inyecta', 'Not injected'),
     });
     return { database: await toInfo(await loadDb(id)) };
   });
@@ -398,7 +449,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       throw new HttpError(
         400,
         'CONFIRM_MISMATCH',
-        'El nombre escrito no coincide con el del proyecto',
+        tr(
+          'El nombre escrito no coincide con el del proyecto',
+          "The name you typed does not match the project's name",
+        ),
       );
     }
     const row = await loadDb(id);
@@ -426,7 +480,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
         wasFailed: row.status === 'failed',
       });
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar el borrado de la BD');
+      request.log.error(
+        error,
+        tr('no se pudo encolar el borrado de la BD', 'could not enqueue the database deletion'),
+      );
       await app.db
         .update(managedDatabase)
         .set({ status: row.status })
@@ -434,7 +491,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
     return reply.status(202).send({ status: 'deleting' });
@@ -480,7 +540,13 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       });
     } catch (error) {
       // Sin encolar no se cambia nada en Postgres: se deja la contraseña guardada como estaba.
-      request.log.error(error, 'no se pudo encolar la rotación de la contraseña');
+      request.log.error(
+        error,
+        tr(
+          'no se pudo encolar la rotación de la contraseña',
+          'could not enqueue the password rotation',
+        ),
+      );
       await app.db
         .update(managedDatabase)
         .set({ operation: null, appPasswordEnc: previousPasswordEnc })
@@ -490,7 +556,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
           .update(deployment)
           .set({
             status: 'failed',
-            error: 'No se pudo encolar (cola no disponible)',
+            error: tr(
+              'No se pudo encolar (cola no disponible)',
+              'Could not enqueue (queue not available)',
+            ),
             finishedAt: new Date(),
           })
           .where(eq(deployment.id, apply.id));
@@ -498,7 +567,10 @@ export const databaseRoutes: FastifyPluginAsync<DatabaseOptions> = async (app, o
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
     return reply.status(202).send({ deploymentId: apply?.id ?? null });

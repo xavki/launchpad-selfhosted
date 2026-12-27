@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { Component, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 
@@ -14,12 +15,17 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     if (!this.state.failed) return this.props.children;
     return (
       <div role="alert" className="flex flex-col items-center gap-3 p-4 py-16 text-center">
-        <p className="text-lg font-medium">Esta página ha fallado al mostrarse</p>
+        <p className="text-lg font-medium">
+          {tr('Esta página ha fallado al mostrarse', 'This page failed to render')}
+        </p>
         <p className="text-muted-foreground text-sm">
-          Es un error del panel: tus proyectos no se ven afectados.
+          {tr(
+            'Es un error del panel: tus proyectos no se ven afectados.',
+            'This is a dashboard error: your projects are not affected.',
+          )}
         </p>
         <Button variant="outline" onClick={() => window.location.reload()}>
-          Recargar
+          {tr('Recargar', 'Reload')}
         </Button>
       </div>
     );

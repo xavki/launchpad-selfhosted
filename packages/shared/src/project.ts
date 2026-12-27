@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 import { stageNameSchema } from './dockerfile';
 
@@ -40,26 +41,49 @@ export type ProjectType = (typeof PROJECT_TYPES)[number];
 export const projectNameSchema = z
   .string()
   .trim()
-  .regex(SLUG_REGEX, 'Solo minúsculas, números y guiones (1-63), sin guion al inicio/fin');
+  .regex(SLUG_REGEX, {
+    error: () =>
+      tr(
+        'Solo minúsculas, números y guiones (1-63), sin guion al inicio/fin',
+        'Only lowercase letters, numbers and hyphens (1-63), not starting or ending with a hyphen',
+      ),
+  });
 
 export const subdomainSchema = z
   .string()
   .trim()
-  .regex(SLUG_REGEX, 'Subdominio inválido: minúsculas, números y guiones (1-63)')
+  .regex(SLUG_REGEX, {
+    error: () =>
+      tr(
+        'Subdominio inválido: minúsculas, números y guiones (1-63)',
+        'Invalid subdomain: lowercase letters, numbers and hyphens (1-63)',
+      ),
+  })
   .refine((value) => !(RESERVED_SUBDOMAINS as readonly string[]).includes(value), {
-    message: 'Ese subdominio está reservado',
+    error: () => tr('Ese subdominio está reservado', 'That subdomain is reserved'),
   });
 
 export const repoUrlSchema = z
   .string()
   .trim()
-  .regex(GITHUB_REPO_REGEX, 'Debe ser https://github.com/<usuario>/<repo>');
+  .regex(GITHUB_REPO_REGEX, {
+    error: () =>
+      tr(
+        'Debe ser https://github.com/<usuario>/<repo>',
+        'Must be https://github.com/<user>/<repo>',
+      ),
+  });
 
-export const branchSchema = z.string().trim().regex(BRANCH_REGEX, 'Nombre de rama inválido');
+export const branchSchema = z
+  .string()
+  .trim()
+  .regex(BRANCH_REGEX, { error: () => tr('Nombre de rama inválido', 'Invalid branch name') });
 
-const PORT_RANGE = 'El puerto debe estar entre 1 y 65535';
+const PORT_RANGE = {
+  error: () => tr('El puerto debe estar entre 1 y 65535', 'The port must be between 1 and 65535'),
+};
 export const portSchema = z
-  .int('El puerto debe ser un entero')
+  .int({ error: () => tr('El puerto debe ser un entero', 'The port must be an integer') })
   .min(1, PORT_RANGE)
   .max(65535, PORT_RANGE);
 
@@ -69,7 +93,13 @@ export const HEALTHCHECK_PATH_REGEX = /^\/[A-Za-z0-9._~/%?=&-]{0,254}$/;
 export const healthcheckPathSchema = z
   .string()
   .trim()
-  .regex(HEALTHCHECK_PATH_REGEX, 'Debe empezar por / y no contener espacios ni comillas');
+  .regex(HEALTHCHECK_PATH_REGEX, {
+    error: () =>
+      tr(
+        'Debe empezar por / y no contener espacios ni comillas',
+        'Must start with / and contain no spaces or quotes',
+      ),
+  });
 
 // Release command (Fase 9): lista de argumentos, SIN shell (como `docker run <imagen> <args>`: se respeta el
 // ENTRYPOINT de la imagen). Cada argumento sin caracteres de control; tope de número y de tamaño.
@@ -78,20 +108,57 @@ export const releaseCommandSchema = z
   .array(
     z
       .string()
-      .min(1, 'Un argumento no puede estar vacío')
-      .max(1024, 'Argumento demasiado largo (máx. 1024)')
+      .min(1, {
+        error: () => tr('Un argumento no puede estar vacío', 'An argument cannot be empty'),
+      })
+      .max(1024, {
+        error: () => tr('Argumento demasiado largo (máx. 1024)', 'Argument too long (max. 1024)'),
+      })
       // Rechazar caracteres de control es justo el propósito de esta expresión.
       // eslint-disable-next-line no-control-regex
-      .regex(/^[^\x00-\x1f\x7f]+$/, 'Sin saltos de línea ni caracteres de control'),
+      .regex(/^[^\x00-\x1f\x7f]+$/, {
+        error: () =>
+          tr(
+            'Sin saltos de línea ni caracteres de control',
+            'No line breaks or control characters',
+          ),
+      }),
   )
-  .min(1, 'Indica al menos un argumento (o deja el comando vacío para usar el CMD de la imagen)')
-  .max(RELEASE_COMMAND_MAX_ARGS, `Como mucho ${RELEASE_COMMAND_MAX_ARGS} argumentos`)
-  .refine((args) => args.join('').length <= 4096, 'El comando es demasiado largo (máx. 4096)');
+  .min(1, {
+    error: () =>
+      tr(
+        'Indica al menos un argumento (o deja el comando vacío para usar el CMD de la imagen)',
+        'Give at least one argument (or leave the command empty to use the image CMD)',
+      ),
+  })
+  .max(RELEASE_COMMAND_MAX_ARGS, {
+    error: () =>
+      tr(
+        `Como mucho ${RELEASE_COMMAND_MAX_ARGS} argumentos`,
+        `At most ${RELEASE_COMMAND_MAX_ARGS} arguments`,
+      ),
+  })
+  .refine((args) => args.join('').length <= 4096, {
+    error: () =>
+      tr('El comando es demasiado largo (máx. 4096)', 'The command is too long (max. 4096)'),
+  });
 
 export const RELEASE_TIMEOUT_DEFAULT = 300;
-const RELEASE_TIMEOUT_RANGE = 'El tiempo máximo debe estar entre 10 y 1800 segundos';
+const RELEASE_TIMEOUT_RANGE = {
+  error: () =>
+    tr(
+      'El tiempo máximo debe estar entre 10 y 1800 segundos',
+      'The time limit must be between 10 and 1800 seconds',
+    ),
+};
 export const releaseTimeoutSchema = z
-  .int('El tiempo máximo debe ser un número entero de segundos')
+  .int({
+    error: () =>
+      tr(
+        'El tiempo máximo debe ser un número entero de segundos',
+        'The time limit must be a whole number of seconds',
+      ),
+  })
   .min(10, RELEASE_TIMEOUT_RANGE)
   .max(1800, RELEASE_TIMEOUT_RANGE);
 
@@ -102,19 +169,29 @@ export const PROJECT_CPUS_MAX = 4;
 export const PROJECT_MEMORY_MB_MIN = 64;
 export const PROJECT_MEMORY_MB_MAX = 8192;
 export const cpusSchema = z
-  .number('La CPU debe ser un número')
-  .min(PROJECT_CPUS_MIN, `Mínimo ${PROJECT_CPUS_MIN} CPU`)
-  .max(PROJECT_CPUS_MAX, `Máximo ${PROJECT_CPUS_MAX} CPU`)
+  .number({ error: () => tr('La CPU debe ser un número', 'CPU must be a number') })
+  .min(PROJECT_CPUS_MIN, {
+    error: () => tr(`Mínimo ${PROJECT_CPUS_MIN} CPU`, `Minimum ${PROJECT_CPUS_MIN} CPU`),
+  })
+  .max(PROJECT_CPUS_MAX, {
+    error: () => tr(`Máximo ${PROJECT_CPUS_MAX} CPU`, `Maximum ${PROJECT_CPUS_MAX} CPU`),
+  })
   .refine(
     (value) =>
       Number.isInteger(Math.round(value * 100)) &&
       Math.abs(value * 100 - Math.round(value * 100)) < 1e-9,
-    'Como mucho dos decimales',
+    { error: () => tr('Como mucho dos decimales', 'At most two decimals') },
   );
 export const memoryMbSchema = z
-  .int('La RAM debe ser un número entero de MB')
-  .min(PROJECT_MEMORY_MB_MIN, `Mínimo ${PROJECT_MEMORY_MB_MIN} MB`)
-  .max(PROJECT_MEMORY_MB_MAX, `Máximo ${PROJECT_MEMORY_MB_MAX} MB`);
+  .int({
+    error: () => tr('La RAM debe ser un número entero de MB', 'RAM must be a whole number of MB'),
+  })
+  .min(PROJECT_MEMORY_MB_MIN, {
+    error: () => tr(`Mínimo ${PROJECT_MEMORY_MB_MIN} MB`, `Minimum ${PROJECT_MEMORY_MB_MIN} MB`),
+  })
+  .max(PROJECT_MEMORY_MB_MAX, {
+    error: () => tr(`Máximo ${PROJECT_MEMORY_MB_MAX} MB`, `Maximum ${PROJECT_MEMORY_MB_MAX} MB`),
+  });
 
 // Cómo se cambia de versión (Fase 9):
 //   zero-downtime: la nueva arranca y pasa el healthcheck mientras la anterior sigue sirviendo.
@@ -168,9 +245,13 @@ export const updateProjectSchema = z
     alertsEnabled: z.boolean(),
   })
   .partial()
-  .refine((value) => Object.keys(value).length > 0, { message: 'No hay campos que actualizar' });
+  .refine((value) => Object.keys(value).length > 0, {
+    error: () => tr('No hay campos que actualizar', 'There are no fields to update'),
+  });
 
-export const projectIdSchema = z.uuid('Id de proyecto inválido');
+export const projectIdSchema = z.uuid({
+  error: () => tr('Id de proyecto inválido', 'Invalid project id'),
+});
 
 // Token de GitHub para clonar un repo privado (Fase 5b). Se recomienda un token fine-grained
 // (github_pat_...) limitado a ESE repositorio y con solo «Contents: Read-only». También se admite uno
@@ -183,7 +264,13 @@ export const repoTokenSchema = z.strictObject({
   token: z
     .string()
     .trim()
-    .regex(GITHUB_TOKEN_REGEX, 'Debe ser un token de GitHub (github_pat_... o ghp_...)'),
+    .regex(GITHUB_TOKEN_REGEX, {
+      error: () =>
+        tr(
+          'Debe ser un token de GitHub (github_pat_... o ghp_...)',
+          'Must be a GitHub token (github_pat_... or ghp_...)',
+        ),
+    }),
 });
 export type RepoTokenInput = z.input<typeof repoTokenSchema>;
 

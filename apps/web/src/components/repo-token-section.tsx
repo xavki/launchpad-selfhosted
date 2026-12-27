@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Loader2, Lock } from 'lucide-react';
@@ -49,7 +50,8 @@ export function RepoTokenSection({ project }: { project: Project }) {
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-medium">
-        <Lock className="size-4" /> Repositorio privado
+        <Lock className="size-4" />
+        {tr(' Repositorio privado', ' Private repository')}
       </h2>
       <Card>
         <CardContent className="space-y-3 py-4 text-sm">
@@ -59,18 +61,26 @@ export function RepoTokenSection({ project }: { project: Project }) {
                 variant="secondary"
                 className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
               >
-                Token configurado (no se puede ver)
+                {tr(
+                  'Token configurado (no se puede ver)',
+                  'Token configured (it cannot be viewed)',
+                )}
               </Badge>
             ) : (
-              <Badge variant="secondary">Sin token: el repo se clona como público</Badge>
+              <Badge variant="secondary">
+                {tr(
+                  'Sin token: el repo se clona como público',
+                  'No token: the repo is cloned as public',
+                )}
+              </Badge>
             )}
             {project.repoTokenConfigured && !editing && (
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-                  Reemplazar token
+                  {tr('Reemplazar token', 'Replace token')}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => setConfirmRemove(true)}>
-                  Quitar token
+                  {tr('Quitar token', 'Remove token')}
                 </Button>
               </div>
             )}
@@ -86,7 +96,7 @@ export function RepoTokenSection({ project }: { project: Project }) {
             >
               <Input
                 type="password"
-                aria-label="Token de GitHub"
+                aria-label={tr('Token de GitHub', 'GitHub token')}
                 placeholder="github_pat_..."
                 autoComplete="off"
                 spellCheck={false}
@@ -98,19 +108,24 @@ export function RepoTokenSection({ project }: { project: Project }) {
               <p id="repo-token-error" className="text-destructive text-xs">
                 {trimmed !== '' &&
                   !valid &&
-                  'No parece un token de GitHub (github_pat_... o ghp_...)'}
+                  tr(
+                    'No parece un token de GitHub (github_pat_... o ghp_...)',
+                    'That does not look like a GitHub token (github_pat_... or ghp_...)',
+                  )}
               </p>
               {valid && isClassicGithubToken(trimmed) && (
                 <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                  Es un token clásico: da acceso a todos tus repos. Mejor uno fine-grained limitado
-                  a este repositorio.
+                  {tr(
+                    'Es un token clásico: da acceso a todos tus repos. Mejor uno fine-grained limitado a este repositorio.',
+                    'This is a classic token: it gives access to all your repos. A fine-grained one limited to this repository is better.',
+                  )}
                 </p>
               )}
               <div className="flex gap-2">
                 <Button type="submit" size="sm" disabled={!valid || save.isPending}>
                   {save.isPending && <Loader2 className="animate-spin" />}
-                  Guardar token
+                  {tr('Guardar token', 'Save token')}
                 </Button>
                 {editing && (
                   <Button
@@ -120,7 +135,7 @@ export function RepoTokenSection({ project }: { project: Project }) {
                     onClick={cancel}
                     disabled={save.isPending}
                   >
-                    Cancelar
+                    {tr('Cancelar', 'Cancel')}
                   </Button>
                 )}
               </div>
@@ -129,10 +144,15 @@ export function RepoTokenSection({ project }: { project: Project }) {
           )}
 
           <p className="text-muted-foreground text-xs">
-            En GitHub: <em>Settings → Developer settings → Fine-grained tokens</em>. Acceso solo a{' '}
-            <code>{project.repoUrl.replace('https://github.com/', '')}</code>, permiso{' '}
-            <em>Contents: Read-only</em> y una caducidad. Se guarda cifrado; el worker lo usa solo
-            para clonar y nunca aparece en los logs, la URL del repo ni la imagen.
+            {tr('En GitHub: ', 'On GitHub: ')}
+            <em>Settings → Developer settings → Fine-grained tokens</em>
+            {tr('. Acceso solo a', '. Access only to')}{' '}
+            <code>{project.repoUrl.replace('https://github.com/', '')}</code>
+            {tr(', permiso', ', permission')} <em>Contents: Read-only</em>
+            {tr(
+              ' y una caducidad. Se guarda cifrado; el worker lo usa solo para clonar y nunca aparece en los logs, la URL del repo ni la imagen.',
+              ' and an expiry date. It is stored encrypted; the worker only uses it to clone and it never appears in the logs, the repo URL or the image.',
+            )}
           </p>
         </CardContent>
       </Card>
@@ -140,14 +160,16 @@ export function RepoTokenSection({ project }: { project: Project }) {
       <ConfirmDialog
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
-        title="¿Quitar el token de GitHub?"
-        confirmLabel="Quitar token"
+        title={tr('¿Quitar el token de GitHub?', 'Remove the GitHub token?')}
+        confirmLabel={tr('Quitar token', 'Remove token')}
         destructive
         action={remove}
         onConfirm={() => remove.mutate()}
       >
-        El token se borra y no se puede recuperar. Si el repositorio es privado, los deploys
-        fallarán hasta que guardes otro; la versión en marcha no se ve afectada.
+        {tr(
+          'El token se borra y no se puede recuperar. Si el repositorio es privado, los deploys fallarán hasta que guardes otro; la versión en marcha no se ve afectada.',
+          'The token is deleted and cannot be recovered. If the repository is private, deploys will fail until you save another one; the running version is not affected.',
+        )}
       </ConfirmDialog>
     </section>
   );

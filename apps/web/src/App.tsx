@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Loader2 } from 'lucide-react';
@@ -55,7 +56,7 @@ export function App() {
         <AlertCircle className="text-destructive size-8" />
         <p role="alert">{errorMessage(me.error)}</p>
         <Button variant="outline" onClick={() => me.refetch()}>
-          Reintentar
+          {tr('Reintentar', 'Retry')}
         </Button>
       </main>
     );
@@ -63,7 +64,10 @@ export function App() {
 
   return (
     <div className="flex min-h-screen items-center justify-center">
-      <Loader2 className="text-muted-foreground animate-spin" aria-label="Cargando" />
+      <Loader2
+        className="text-muted-foreground animate-spin"
+        aria-label={tr('Cargando', 'Loading')}
+      />
     </div>
   );
 }
@@ -71,9 +75,9 @@ export function App() {
 function NotFound() {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <PageHeading title="Página no encontrada" />
+      <PageHeading title={tr('Página no encontrada', 'Page not found')} />
       <Button variant="outline" asChild>
-        <Link to="/">Volver a proyectos</Link>
+        <Link to="/">{tr('Volver a proyectos', 'Back to projects')}</Link>
       </Button>
     </div>
   );

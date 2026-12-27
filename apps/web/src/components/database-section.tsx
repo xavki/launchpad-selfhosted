@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -34,27 +35,27 @@ import { LiveLogViewer, Sparkline, Tile } from './live-logs';
 // nueva, «Rotar contraseña».
 
 const STATUS_LABEL: Record<ManagedDatabaseInfo['status'], string> = {
-  creating: 'Creando…',
-  ready: 'Lista',
-  failed: 'Error',
-  deleting: 'Borrando…',
+  creating: tr('Creando…', 'Creating…'),
+  ready: tr('Lista', 'Ready'),
+  failed: tr('Error', 'Error'),
+  deleting: tr('Borrando…', 'Deleting…'),
 };
 
 export const DB_EVENT_LABELS: Record<DbEventKind, string> = {
-  created: 'Creada',
-  create_failed: 'Error al crear',
-  deleted: 'Borrada',
-  delete_failed: 'Error al borrar',
-  backup_failed: 'Copia fallida',
-  restored: 'Copia restaurada',
-  restore_failed: 'Error al restaurar',
-  imported: 'Dump importado',
-  import_failed: 'Error al importar',
-  downloaded: 'Copia descargada',
-  upgraded: 'Versión actualizada',
-  upgrade_failed: 'Error al actualizar',
-  password_rotated: 'Contraseña rotada',
-  injection_changed: 'Inyección cambiada',
+  created: tr('Creada', 'Created'),
+  create_failed: tr('Error al crear', 'Creation failed'),
+  deleted: tr('Borrada', 'Deleted'),
+  delete_failed: tr('Error al borrar', 'Deletion failed'),
+  backup_failed: tr('Copia fallida', 'Backup failed'),
+  restored: tr('Copia restaurada', 'Backup restored'),
+  restore_failed: tr('Error al restaurar', 'Restore failed'),
+  imported: tr('Dump importado', 'Dump imported'),
+  import_failed: tr('Error al importar', 'Import failed'),
+  downloaded: tr('Copia descargada', 'Backup downloaded'),
+  upgraded: tr('Versión actualizada', 'Version upgraded'),
+  upgrade_failed: tr('Error al actualizar', 'Upgrade failed'),
+  password_rotated: tr('Contraseña rotada', 'Password rotated'),
+  injection_changed: tr('Inyección cambiada', 'Injection changed'),
 };
 
 export function DatabaseSection({
@@ -97,16 +98,20 @@ export function DatabaseSection({
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-medium">
-        <Database className="size-4" /> Base de datos
+        <Database className="size-4" />
+        {tr(' Base de datos', ' Database')}
       </h2>
       <Card>
         <CardContent className="space-y-4 py-4 text-sm">
           {query.isPending && (
             <p className="text-muted-foreground flex items-center gap-2">
-              <Loader2 className="size-4 animate-spin" /> Cargando…
+              <Loader2 className="size-4 animate-spin" />
+              {tr(' Cargando…', ' Loading…')}
             </p>
           )}
-          <QueryError query={query}>No se pudo cargar la base de datos: </QueryError>
+          <QueryError query={query}>
+            {tr('No se pudo cargar la base de datos: ', 'Could not load the database: ')}
+          </QueryError>
           {query.data && !db && <CreateDatabase project={project} onDone={refresh} />}
           {db && (
             <DatabaseDetails
@@ -118,12 +123,16 @@ export function DatabaseSection({
           )}
           {query.data && children(db)}
           <QueryError query={events}>
-            No se pudo cargar el registro de la base de datos:{' '}
+            {tr(
+              'No se pudo cargar el registro de la base de datos:',
+              'Could not load the database log:',
+            )}{' '}
           </QueryError>
           {events.data && events.data.length > 0 && (
             <details>
               <summary className="text-muted-foreground cursor-pointer text-xs">
-                Registro de la base de datos ({events.data.length})
+                {tr('Registro de la base de datos (', 'Database log (')}
+                {events.data.length})
               </summary>
               <ul className="mt-2 space-y-1 text-xs">
                 {events.data.map((e) => (
@@ -158,12 +167,14 @@ function CreateDatabase({ project, onDone }: { project: Project; onDone: () => v
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground">
-        Un PostgreSQL solo para este proyecto: en una red interna a la que solo llegan sus apps, sin
-        puertos publicados, con sus datos en un volumen propio.
+        {tr(
+          'Un PostgreSQL solo para este proyecto: en una red interna a la que solo llegan sus apps, sin puertos publicados, con sus datos en un volumen propio.',
+          'A PostgreSQL just for this project: on an internal network only its apps can reach, with no published ports and its data in its own volume.',
+        )}
       </p>
       <div className="space-y-1">
         <label className="flex items-center gap-2" htmlFor="db-flavor">
-          Tipo
+          {tr('Tipo', 'Type')}
           <select
             id="db-flavor"
             className="border-input h-8 rounded-md border bg-transparent px-2 text-sm dark:bg-input/30"
@@ -182,23 +193,26 @@ function CreateDatabase({ project, onDone }: { project: Project; onDone: () => v
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={inject} onChange={(e) => setInject(e.target.checked)} />
-          Inyectar la URL en la app como
+          {tr('Inyectar la URL en la app como', 'Inject the URL into the app as')}
         </label>
         <Input
           className="h-8 w-48 font-mono"
           value={envName}
           onChange={(e) => setEnvName(e.target.value)}
           disabled={!inject}
-          aria-label="Nombre de la variable"
+          aria-label={tr('Nombre de la variable', 'Variable name')}
         />
       </div>
       <p className="text-muted-foreground text-xs">
-        Si migras datos de otra BD, créala sin inyectar, importa el dump y activa la inyección al
-        final.
+        {tr(
+          'Si migras datos de otra BD, créala sin inyectar, importa el dump y activa la inyección al final.',
+          'If you are migrating data from another database, create it without injecting, import the dump and turn injection on at the end.',
+        )}
       </p>
       <ErrorText error={create.error} />
       <Button onClick={() => create.mutate()} disabled={create.isPending}>
-        {create.isPending ? <Loader2 className="animate-spin" /> : <Database />} Crear base de datos
+        {create.isPending ? <Loader2 className="animate-spin" /> : <Database />}
+        {tr(' Crear base de datos', ' Create database')}
       </Button>
     </div>
   );
@@ -287,15 +301,20 @@ function DatabaseDetails({
           <Badge variant="outline">{healthLabel(sample.health)}</Badge>
         )}
         <span className="text-muted-foreground text-xs">
-          {MANAGED_DB_FLAVORS[db.flavor].label} ({db.pgVersion ?? '—'}) · CPU{' '}
-          {formatNumber(db.cpus)} · RAM {db.memoryMb} MB
+          {MANAGED_DB_FLAVORS[db.flavor].label} ({db.pgVersion ?? '—'}
+          {tr(') · CPU', ') · CPU')} {formatNumber(db.cpus)}
+          {tr(' · RAM ', ' · RAM ')}
+          {db.memoryMb} MB
         </span>
       </div>
       {db.dataLostAt && (
         <p className="rounded-md border border-amber-500/50 p-3 text-amber-800 dark:text-amber-300">
-          Esta base de datos perdió sus datos el {formatDate(db.dataLostAt)}: faltaba su volumen
-          (por ejemplo, al cambiar de servidor) y se creó de nuevo vacía, o una restauración falló y
-          no se pudo deshacer. Restaura una copia de seguridad o importa un dump para recuperarlos.
+          {tr('Esta base de datos perdió sus datos el ', 'This database lost its data on ')}
+          {formatDate(db.dataLostAt)}
+          {tr(
+            ': faltaba su volumen (por ejemplo, al cambiar de servidor) y se creó de nuevo vacía, o una restauración falló y no se pudo deshacer. Restaura una copia de seguridad o importa un dump para recuperarlos.',
+            ': its volume was missing (for example, after moving to another server) and it was recreated empty, or a restore failed and could not be undone. Restore a backup or import a dump to recover the data.',
+          )}
         </p>
       )}
       {db.error && (
@@ -308,7 +327,8 @@ function DatabaseDetails({
         <div className="flex flex-wrap items-center gap-2">
           {deleteFailed && (
             <Button variant="outline" size="sm" onClick={() => setConfirming('delete')}>
-              <RotateCw /> Reintentar borrado
+              <RotateCw />
+              {tr(' Reintentar borrado', ' Retry deletion')}
             </Button>
           )}
           <Button
@@ -317,7 +337,10 @@ function DatabaseDetails({
             onClick={() => retry.mutate()}
             disabled={retry.isPending}
           >
-            <RotateCw /> {deleteFailed ? 'Volver a ponerla en marcha' : 'Reintentar creación'}
+            <RotateCw />{' '}
+            {deleteFailed
+              ? tr('Volver a ponerla en marcha', 'Start it again')
+              : tr('Reintentar creación', 'Retry creation')}
           </Button>
           <ErrorText error={retry.error} className="w-full" />
         </div>
@@ -325,19 +348,25 @@ function DatabaseDetails({
       {db.status === 'ready' && (
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="rounded-md border p-2">
-            <p className="text-muted-foreground text-xs">Tamaño</p>
+            <p className="text-muted-foreground text-xs">{tr('Tamaño', 'Size')}</p>
             <p className="font-medium tabular-nums">{formatBytes(sample?.sizeBytes)}</p>
           </div>
           <div className="rounded-md border p-2">
-            <p className="text-muted-foreground text-xs">Conexiones</p>
+            <p className="text-muted-foreground text-xs">{tr('Conexiones', 'Connections')}</p>
             <p className="font-medium tabular-nums">
               {sample?.connections ?? '—'} / {sample?.maxConnections ?? '—'}
             </p>
           </div>
           <div className="rounded-md border p-2">
-            <p className="text-muted-foreground text-xs">Estado del contenedor</p>
+            <p className="text-muted-foreground text-xs">
+              {tr('Estado del contenedor', 'Container status')}
+            </p>
             <p className="font-medium">
-              {sample ? (sample.running ? 'En marcha' : 'Parado') : '—'}
+              {sample
+                ? sample.running
+                  ? tr('En marcha', 'Running')
+                  : tr('Parado', 'Stopped')
+                : '—'}
             </p>
           </div>
         </div>
@@ -345,17 +374,20 @@ function DatabaseDetails({
       {db.status === 'ready' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Tile
-            title={`CPU (100 % = un núcleo, límite ${formatNumber(db.cpus)})`}
+            title={tr(
+              `CPU (100 % = un núcleo, límite ${formatNumber(db.cpus)})`,
+              `CPU (100% = one core, limit ${formatNumber(db.cpus)})`,
+            )}
             value={metricsLatest ? formatPercent(metricsLatest.cpuPercent) : '—'}
           >
             <Sparkline
-              label="CPU de la BD"
+              label={tr('CPU de la BD', 'Database CPU')}
               points={metricsSeries.map((p) => ({ ts: p.ts, value: p.cpuPercent }))}
               format={formatPercent}
             />
           </Tile>
           <Tile
-            title={`Memoria (límite ${db.memoryMb} MB)`}
+            title={tr(`Memoria (límite ${db.memoryMb} MB)`, `Memory (limit ${db.memoryMb} MB)`)}
             value={
               metricsLatest
                 ? `${formatBytes(metricsLatest.memoryBytes)} / ${formatBytes(metricsLatest.memoryLimitBytes)}`
@@ -363,7 +395,7 @@ function DatabaseDetails({
             }
           >
             <Sparkline
-              label="Memoria de la BD"
+              label={tr('Memoria de la BD', 'Database memory')}
               points={metricsSeries.map((p) => ({ ts: p.ts, value: p.memoryBytes }))}
               format={formatBytes}
               {...(metricsLatest ? { max: metricsLatest.memoryLimitBytes } : {})}
@@ -371,9 +403,13 @@ function DatabaseDetails({
           </Tile>
         </div>
       )}
-      <QueryError query={metrics}>No se pudieron cargar las métricas: </QueryError>
+      <QueryError query={metrics}>
+        {tr('No se pudieron cargar las métricas: ', 'Could not load the metrics: ')}
+      </QueryError>
       <div className="space-y-1">
-        <p className="text-muted-foreground text-xs">URL (la contraseña nunca se muestra)</p>
+        <p className="text-muted-foreground text-xs">
+          {tr('URL (la contraseña nunca se muestra)', 'URL (the password is never shown)')}
+        </p>
         <code className="bg-muted block rounded px-2 py-1 text-xs break-all">{db.maskedUrl}</code>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -384,13 +420,13 @@ function DatabaseDetails({
             disabled={update.isPending}
             onChange={(e) => update.mutate({ inject: e.target.checked })}
           />
-          Inyectar en la app como
+          {tr('Inyectar en la app como', 'Inject into the app as')}
         </label>
         <Input
           className="h-8 w-48 font-mono"
           value={envName}
           onChange={(e) => setDraftName(e.target.value)}
-          aria-label="Nombre de la variable"
+          aria-label={tr('Nombre de la variable', 'Variable name')}
         />
         {envName.trim() !== db.envName && (
           <Button
@@ -399,23 +435,29 @@ function DatabaseDetails({
             onClick={() => update.mutate({ envName: envName.trim() })}
             disabled={update.isPending}
           >
-            Guardar nombre
+            {tr('Guardar nombre', 'Save name')}
           </Button>
         )}
       </div>
       <p className="text-muted-foreground text-xs">
-        Los cambios de inyección se aplican con el siguiente deploy o con «Aplicar» en las
-        variables. Un rollback NO devuelve la base de datos a su estado anterior.
+        {tr(
+          'Los cambios de inyección se aplican con el siguiente deploy o con «Aplicar» en las variables. Un rollback NO devuelve la base de datos a su estado anterior.',
+          'Injection changes are applied with the next deploy or with «Apply» in the variables. A rollback does NOT return the database to its previous state.',
+        )}
       </p>
       <ErrorText error={update.error} />
       <div className="flex flex-wrap gap-2">
         {db.status === 'ready' && (
           <Button variant="outline" size="sm" onClick={() => setShowLogs((v) => !v)}>
-            <ScrollText /> {showLogs ? 'Ocultar logs' : 'Ver logs en directo'}
+            <ScrollText />{' '}
+            {showLogs
+              ? tr('Ocultar logs', 'Hide logs')
+              : tr('Ver logs en directo', 'View live logs')}
           </Button>
         )}
         <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirming('rotate')}>
-          <KeyRound /> Rotar contraseña
+          <KeyRound />
+          {tr(' Rotar contraseña', ' Rotate password')}
         </Button>
         <Button
           variant="outline"
@@ -424,49 +466,62 @@ function DatabaseDetails({
           disabled={db.status === 'creating' || db.status === 'deleting' || db.operation !== null}
           onClick={() => setConfirming('delete')}
         >
-          <Trash2 /> Borrar base de datos
+          <Trash2 />
+          {tr(' Borrar base de datos', ' Delete database')}
         </Button>
       </div>
 
       {showLogs && db.status === 'ready' && (
         <LiveLogViewer
           url={api.databaseLogsUrl(project.id)}
-          label="Logs de la base de datos"
-          hint="la contraseña se oculta"
+          label={tr('Logs de la base de datos', 'Database logs')}
+          hint={tr('la contraseña se oculta', 'the password is hidden')}
         />
       )}
 
       <ConfirmDialog
         open={confirming === 'rotate'}
         onClose={() => setConfirming(null)}
-        title="¿Rotar la contraseña de la base de datos?"
-        confirmLabel="Rotar contraseña"
+        title={tr('¿Rotar la contraseña de la base de datos?', 'Rotate the database password?')}
+        confirmLabel={tr('Rotar contraseña', 'Rotate password')}
         action={rotate}
         onConfirm={() => rotate.mutate()}
       >
-        Se genera una contraseña nueva y, si la app está en marcha, se recrea con la URL nueva.
-        Mientras tanto (unos segundos) sus conexiones nuevas a la BD fallarán; las abiertas siguen.
+        {tr(
+          'Se genera una contraseña nueva y, si la app está en marcha, se recrea con la URL nueva. Mientras tanto (unos segundos) sus conexiones nuevas a la BD fallarán; las abiertas siguen.',
+          'A new password is generated and, if the app is running, it is recreated with the new URL. Meanwhile (a few seconds) its new connections to the database will fail; open ones carry on.',
+        )}
       </ConfirmDialog>
 
       <ConfirmDialog
         open={confirming === 'delete'}
         onClose={() => setConfirming(null)}
-        title="¿Borrar la base de datos y sus datos?"
-        confirmLabel="Borrar"
+        title={tr('¿Borrar la base de datos y sus datos?', 'Delete the database and its data?')}
+        confirmLabel={tr('Borrar', 'Delete')}
         destructive
         nameToType={project.name}
         option={{
-          label: 'Hacer una copia final antes (se conserva 30 días). Si falla, no se borra nada.',
+          label: tr(
+            'Hacer una copia final antes (se conserva 30 días). Si falla, no se borra nada.',
+            'Make a final backup first (kept for 30 days). If it fails, nothing is deleted.',
+          ),
           initial: db.status !== 'failed',
         }}
         action={remove}
         onConfirm={remove.mutate}
       >
-        <p>Se borran el contenedor y el volumen con TODOS los datos.</p>
+        <p>
+          {tr(
+            'Se borran el contenedor y el volumen con TODOS los datos.',
+            'The container and the volume are deleted with ALL the data.',
+          )}
+        </p>
         {db.status === 'failed' && (
           <p>
-            Está en «Error»: lo normal es que la copia final falle y no se borre nada, por eso viene
-            sin marcar. Si sus datos te importan, ponla antes en marcha y haz una copia.
+            {tr(
+              'Está en «Error»: lo normal es que la copia final falle y no se borre nada, por eso viene sin marcar. Si sus datos te importan, ponla antes en marcha y haz una copia.',
+              'It is in «Error»: the final backup will most likely fail and nothing would be deleted, so it is unchecked. If you care about its data, start it first and make a backup.',
+            )}
           </p>
         )}
       </ConfirmDialog>

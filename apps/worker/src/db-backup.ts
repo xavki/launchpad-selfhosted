@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
@@ -71,10 +72,12 @@ export interface BackupDeps extends ManagedDbDeps {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function safeFile(dir: string, id: string): string {
-  if (!UUID_REGEX.test(id)) throw new ManagedDbError('Identificador de fichero inválido');
+  if (!UUID_REGEX.test(id))
+    throw new ManagedDbError(tr('Identificador de fichero inválido', 'Invalid file identifier'));
   const base = resolve(dir);
   const path = resolve(base, `${id}.dump`);
-  if (!path.startsWith(base + sep)) throw new ManagedDbError('Ruta fuera del directorio');
+  if (!path.startsWith(base + sep))
+    throw new ManagedDbError(tr('Ruta fuera del directorio', 'Path outside the directory'));
   return path;
 }
 
@@ -124,7 +127,10 @@ export async function createBackup(
   try {
     await mkdir(deps.backup.backupsDir, { recursive: true, mode: 0o700 });
     const info = await inspectContainer(docker, container);
-    if (!info?.State.Running) throw new ManagedDbError('La base de datos no está en marcha');
+    if (!info?.State.Running)
+      throw new ManagedDbError(
+        tr('La base de datos no está en marcha', 'The database is not running'),
+      );
     // Espacio: al menos el doble del tamaño de la BD libre en el disco de las copias.
     const size = Number(
       await psqlAdmin(docker, container, `SELECT pg_database_size('${MANAGED_DB_NAME}');`),
@@ -133,7 +139,10 @@ export async function createBackup(
     const free = Number(fs.bavail) * Number(fs.bsize);
     if (free < size * 2) {
       throw new ManagedDbError(
-        `No hay espacio para la copia: libres ${Math.round(free / 1e6)} MB, hacen falta ${Math.round((size * 2) / 1e6)} MB`,
+        tr(
+          `No hay espacio para la copia: libres ${Math.round(free / 1e6)} MB, hacen falta ${Math.round((size * 2) / 1e6)} MB`,
+          `No space for the backup: ${Math.round(free / 1e6)} MB free, ${Math.round((size * 2) / 1e6)} MB needed`,
+        ),
       );
     }
     const dump = await execIn(
@@ -155,7 +164,10 @@ export async function createBackup(
     );
     if (dump.code !== 0) {
       throw new ManagedDbError(
-        `pg_dump falló (código ${dump.code}): ${dump.stderr.trim().slice(0, 500)}`,
+        tr(
+          `pg_dump falló (código ${dump.code}): ${dump.stderr.trim().slice(0, 500)}`,
+          `pg_dump failed (code ${dump.code}): ${dump.stderr.trim().slice(0, 500)}`,
+        ),
       );
     }
     await deps.hooks?.afterDump?.(file);
@@ -167,7 +179,10 @@ export async function createBackup(
     });
     if (list.code !== 0) {
       throw new ManagedDbError(
-        `La copia no se puede leer con pg_restore: ${list.stderr.trim().slice(0, 300)}`,
+        tr(
+          `La copia no se puede leer con pg_restore: ${list.stderr.trim().slice(0, 300)}`,
+          `The backup cannot be read with pg_restore: ${list.stderr.trim().slice(0, 300)}`,
+        ),
       );
     }
     const versions = /Dumped from database version:\s+([\d.]+)/.exec(list.stdout);
@@ -201,7 +216,10 @@ export async function createBackup(
     await deps.alerter?.notify({
       projectId: target.ownerProjectId,
       kind: 'backup_failed',
-      message: `Copia de seguridad (${kind}) de ${target.projectName} fallida: ${message}`,
+      message: tr(
+        `Copia de seguridad (${kind}) de ${target.projectName} fallida: ${message}`,
+        `Backup (${kind}) of ${target.projectName} failed: ${message}`,
+      ),
     });
     return { id, ok: false, error: message };
   }
@@ -217,11 +235,14 @@ function backupError(error: unknown, projectId: string, kind: BackupKind): strin
     error instanceof ManagedDbError
       ? error.message
       : (error as NodeJS.ErrnoException)?.code === 'ENOSPC'
-        ? 'No queda espacio en el disco del servidor'
-        : `Error en la copia: ${describeError(error)}`;
+        ? tr('No queda espacio en el disco del servidor', "No space left on the server's disk")
+        : tr(`Error en la copia: ${describeError(error)}`, `Backup error: ${describeError(error)}`);
   // La copia final va antes de borrar: si falla, no se borra nada, y hay que saber dónde están los datos.
   return kind === 'final'
-    ? `${reason}. No se ha borrado nada: los datos siguen en el volumen ${managedDbVolumeName(projectId)}`
+    ? tr(
+        `${reason}. No se ha borrado nada: los datos siguen en el volumen ${managedDbVolumeName(projectId)}`,
+        `${reason}. Nothing has been deleted: the data is still in volume ${managedDbVolumeName(projectId)}`,
+      )
     : reason;
 }
 
@@ -339,7 +360,10 @@ export async function restoreList(
     await execIn(deps.docker, container, ['rm', '-f', raw]).catch(() => {});
     if (error instanceof ExecTimeoutError) {
       throw new ManagedDbError(
-        `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
+        tr(
+          `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
+          `Could not read the dump index: ${error.message}; the database was not touched`,
+        ),
       );
     }
     throw error;
@@ -347,7 +371,10 @@ export async function restoreList(
   if (result.code !== 0) {
     await execIn(deps.docker, container, ['rm', '-f', raw]).catch(() => {});
     throw new ManagedDbError(
-      `No se pudo leer el índice del dump: ${result.stderr.trim().slice(0, 300)}`,
+      tr(
+        `No se pudo leer el índice del dump: ${result.stderr.trim().slice(0, 300)}`,
+        `Could not read the dump index: ${result.stderr.trim().slice(0, 300)}`,
+      ),
     );
   }
   const filtered = await execIn(deps.docker, container, [
@@ -361,7 +388,10 @@ export async function restoreList(
   if (filtered.code !== 0) {
     await removeList(deps, container, list);
     throw new ManagedDbError(
-      `No se pudo preparar la lista de restauración: ${filtered.stderr.trim()}`,
+      tr(
+        `No se pudo preparar la lista de restauración: ${filtered.stderr.trim()}`,
+        `Could not prepare the restore list: ${filtered.stderr.trim()}`,
+      ),
     );
   }
   return list;
@@ -405,7 +435,14 @@ async function wipeAndLoad(
     if (result.code === 0) return { ok: true };
     const detail = result.stderr.trim().split('\n').slice(-5).join(' ').slice(0, 600);
     const hint = restoreErrorHint(result.stderr);
-    return { ok: false, intact: false, error: `${hint ? `${hint} ` : ''}Error: ${detail}` };
+    return {
+      ok: false,
+      intact: false,
+      error: tr(
+        `${hint ? `${hint} ` : ''}Error: ${detail}`,
+        `${hint ? `${hint} ` : ''}Error: ${detail}`,
+      ),
+    };
   } catch (error) {
     // Si es Postgres quien dice que no ha podido vaciarla, no ha cambiado nada (va en una transacción). Con
     // cualquier otro error (se cortó la conexión con Docker) no se sabe.
@@ -413,7 +450,7 @@ async function wipeAndLoad(
     return {
       ok: false,
       intact,
-      error: `Error: ${describeError(error)}`,
+      error: tr(`Error: ${describeError(error)}`, `Error: ${describeError(error)}`),
     };
   } finally {
     await removeList(deps, container, list);
@@ -438,7 +475,10 @@ export async function reloadPrevious(
   const list = await restoreList(deps, container, file);
   const result = await wipeAndLoad(deps, container, file, list);
   if (!result.ok) throw new Error(result.error);
-  return 'La base de datos se ha dejado como estaba (copia previa recuperada).';
+  return tr(
+    'La base de datos se ha dejado como estaba (copia previa recuperada).',
+    'The database has been left as it was (previous backup recovered).',
+  );
 }
 
 // Reemplaza el contenido de la BD con un dump. Antes: copia automática. Si falla: se recupera esa copia.
@@ -457,7 +497,10 @@ async function replaceWith(
     .where(and(eq(deployment.projectId, projectId), eq(deployment.status, 'starting')));
   if (starting) {
     throw new ManagedDbError(
-      'Hay un despliegue en curso, que puede estar usando la base de datos: no se ha tocado nada. Repítelo cuando termine.',
+      tr(
+        'Hay un despliegue en curso, que puede estar usando la base de datos: no se ha tocado nada. Repítelo cuando termine.',
+        'There is a deploy in progress that may be using the database: nothing was touched. Try again when it finishes.',
+      ),
     );
   }
   const pre = await createBackup(
@@ -465,11 +508,19 @@ async function replaceWith(
     { projectId, ownerProjectId: projectId, projectName: name },
     preKind,
   ).catch((error: unknown) => {
-    throw new StillPendingError(`No se pudo hacer la copia previa (${describeError(error)}).`);
+    throw new StillPendingError(
+      tr(
+        `No se pudo hacer la copia previa (${describeError(error)}).`,
+        `The safety backup could not be made (${describeError(error)}).`,
+      ),
+    );
   });
   if (!pre.ok) {
     throw new ManagedDbError(
-      `No se hizo la copia previa, así que no se ha tocado nada: ${pre.error}`,
+      tr(
+        `No se hizo la copia previa, así que no se ha tocado nada: ${pre.error}`,
+        `The safety backup was not made, so nothing was touched: ${pre.error}`,
+      ),
     );
   }
   // La lista del dump se prepara ANTES de vaciar la BD: si falla (o se agota su plazo), no se ha tocado nada.
@@ -482,10 +533,23 @@ async function replaceWith(
   const result = await wipeAndLoad(deps, container, file, list);
   if (result.ok) return;
   const cause = result.error.replace(/[.;]?$/, '.');
-  if (result.intact) throw new ManagedDbError(`${cause} La base de datos sigue como estaba.`);
+  if (result.intact)
+    throw new ManagedDbError(
+      tr(`${cause} La base de datos sigue como estaba.`, `${cause} The database is as it was.`),
+    );
   const state = await reloadPrevious(deps, projectId, pre.id).catch((error: unknown) => {
-    deps.log?.(`no se pudo volver a la copia previa ${pre.id}: ${describeError(error)}`);
-    throw new StillPendingError(`${cause} Se intenta volver a la copia previa.`);
+    deps.log?.(
+      tr(
+        `no se pudo volver a la copia previa ${pre.id}: ${describeError(error)}`,
+        `could not go back to the previous backup ${pre.id}: ${describeError(error)}`,
+      ),
+    );
+    throw new StillPendingError(
+      tr(
+        `${cause} Se intenta volver a la copia previa.`,
+        `${cause} Trying to go back to the previous backup.`,
+      ),
+    );
   });
   throw new ManagedDbError(`${cause} ${state}`);
 }
@@ -501,7 +565,9 @@ async function replaceFailed(
 ): Promise<string> {
   const message = describeError(error);
   const verb = operation === 'restore' ? 'restaurar' : 'importar';
-  const shown = { error: `No se pudo ${verb}: ${message}`.slice(0, 1000) };
+  const shown = {
+    error: tr(`No se pudo ${verb}: ${message}`, `Could not ${verb}: ${message}`).slice(0, 1000),
+  };
   if (error instanceof StillPendingError) {
     const row = db.update(managedDatabase).set(shown);
     await row.where(eq(managedDatabase.projectId, projectId)).catch(() => {});
@@ -520,18 +586,29 @@ export async function restoreBackup(deps: BackupDeps, projectId: string, backupI
   try {
     const [backup] = await db.select().from(databaseBackup).where(eq(databaseBackup.id, backupId));
     if (!backup || backup.projectId !== projectId || backup.status !== 'ok') {
-      throw new ManagedDbError('La copia no existe, no es de este proyecto o no está completa');
+      throw new ManagedDbError(
+        tr(
+          'La copia no existe, no es de este proyecto o no está completa',
+          'The backup does not exist, does not belong to this project or is not complete',
+        ),
+      );
     }
     const file = safeFile(deps.backup.backupsDir, backupId);
     // Integridad: el fichero es el mismo que se guardó.
     if (backup.sha256 && (await sha256(file)) !== backup.sha256) {
       throw new ManagedDbError(
-        'El fichero de la copia ha cambiado desde que se hizo (sha256 distinto): no se restaura',
+        tr(
+          'El fichero de la copia ha cambiado desde que se hizo (sha256 distinto): no se restaura',
+          'The backup file has changed since it was made (different sha256): it is not restored',
+        ),
       );
     }
     await replaceWith(deps, projectId, file, 'pre_restore');
     await endOperation(db, projectId, { error: null, dataLostAt: null });
-    detail = `Copia del ${backup.createdAt.toISOString()}`;
+    detail = tr(
+      `Copia del ${backup.createdAt.toISOString()}`,
+      `Backup from ${backup.createdAt.toISOString()}`,
+    );
   } catch (error) {
     return await replaceFailed(db, projectId, name, 'restore', error);
   }
@@ -551,7 +628,10 @@ async function inspectDump(deps: BackupDeps, container: string, file: string) {
   } catch (error) {
     if (error instanceof ExecTimeoutError) {
       throw new ManagedDbError(
-        `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
+        tr(
+          `No se pudo leer el índice del dump: ${error.message}; no se ha tocado la BD`,
+          `Could not read the dump index: ${error.message}; the database was not touched`,
+        ),
       );
     }
     throw error;
@@ -559,14 +639,30 @@ async function inspectDump(deps: BackupDeps, container: string, file: string) {
   if (list.code === 0) return dumpVersions(list.stdout);
   if (/unsupported version/i.test(list.stderr)) {
     throw new ManagedDbError(
-      `El dump lo generó un pg_dump más nuevo que PostgreSQL ${MANAGED_DB_MAJOR} y no se puede leer. ` +
-        `Genera el dump con pg_dump ${MANAGED_DB_MAJOR} (o anterior) desde la BD de origen.`,
+      tr(
+        `El dump lo generó un pg_dump más nuevo que PostgreSQL ${MANAGED_DB_MAJOR} y no se puede leer. `,
+        `The dump was generated by a pg_dump newer than PostgreSQL ${MANAGED_DB_MAJOR} and cannot be read. `,
+      ) +
+        tr(
+          `Genera el dump con pg_dump ${MANAGED_DB_MAJOR} (o anterior) desde la BD de origen.`,
+          `Generate the dump with pg_dump ${MANAGED_DB_MAJOR} (or older) from the source database.`,
+        ),
     );
   }
   if (/text format dump/i.test(list.stderr)) {
-    throw new ManagedDbError(`El fichero es un dump en SQL plano. ${DUMP_FORMAT_ADVICE}`);
+    throw new ManagedDbError(
+      tr(
+        `El fichero es un dump en SQL plano. ${DUMP_FORMAT_ADVICE}`,
+        `The file is a plain SQL dump. ${DUMP_FORMAT_ADVICE}`,
+      ),
+    );
   }
-  throw new ManagedDbError(`El fichero no es un dump válido: ${list.stderr.trim().slice(0, 300)}`);
+  throw new ManagedDbError(
+    tr(
+      `El fichero no es un dump válido: ${list.stderr.trim().slice(0, 300)}`,
+      `The file is not a valid dump: ${list.stderr.trim().slice(0, 300)}`,
+    ),
+  );
 }
 
 // Job `db-import`: importar un dump subido por el panel (REEMPLAZA el contenido, con copia previa).
@@ -582,7 +678,10 @@ export async function importDump(deps: BackupDeps, projectId: string, importId: 
     if (issue) throw new ManagedDbError(issue);
     await replaceWith(deps, projectId, file, 'pre_import');
     await endOperation(db, projectId, { error: null, dataLostAt: null });
-    detail = `Dump de ${versions.from ? `PostgreSQL ${versions.from}` : 'versión desconocida'}`;
+    detail = tr(
+      `Dump de ${versions.from ? `PostgreSQL ${versions.from}` : tr('versión desconocida', 'unknown version')}`,
+      `Dump of ${versions.from ? `PostgreSQL ${versions.from}` : tr('versión desconocida', 'unknown version')}`,
+    );
   } catch (error) {
     return await replaceFailed(db, projectId, name, 'import', error);
   } finally {
@@ -603,7 +702,8 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
   const row = await loadManagedDb(db, projectId);
   let result = 'upgraded';
   try {
-    if (!row) throw new ManagedDbError('El proyecto no tiene BD');
+    if (!row)
+      throw new ManagedDbError(tr('El proyecto no tiene BD', 'The project has no database'));
     // Siempre dentro del mismo tipo: una BD pgvector nunca pasa a la imagen sin pgvector, ni al revés.
     const flavor = MANAGED_DB_FLAVORS[row.flavor];
     const target = flavor.image;
@@ -613,7 +713,10 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
     }
     if (flavorImageMajor(row.flavor, row.image) !== flavor.major) {
       throw new ManagedDbError(
-        'Pasar a otra versión MAYOR de PostgreSQL no se hace solo: descarga una copia, borra la base de datos, créala de nuevo e importa la copia',
+        tr(
+          'Pasar a otra versión MAYOR de PostgreSQL no se hace solo: descarga una copia, borra la base de datos, créala de nuevo e importa la copia',
+          'Moving to another MAJOR version of PostgreSQL is not automatic: download a backup, delete the database, create it again and import the backup',
+        ),
       );
     }
     const pre = await createBackup(
@@ -622,7 +725,12 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
       'pre_upgrade',
     );
     if (!pre.ok)
-      throw new ManagedDbError(`No se hizo la copia previa, así que no se actualiza: ${pre.error}`);
+      throw new ManagedDbError(
+        tr(
+          `No se hizo la copia previa, así que no se actualiza: ${pre.error}`,
+          `The safety backup was not made, so it is not upgraded: ${pre.error}`,
+        ),
+      );
     const container = managedDbContainerName(projectId);
     const recreate = async (image: string) => {
       await removeOwnedContainer(docker, { name: container, role: 'db', projectId }, 30);
@@ -641,7 +749,9 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
       throw error;
     }
     if (pgMajor(version) !== flavor.major)
-      throw new ManagedDbError(`Versión inesperada: ${version}`);
+      throw new ManagedDbError(
+        tr(`Versión inesperada: ${version}`, `Unexpected version: ${version}`),
+      );
     await db
       .update(managedDatabase)
       .set({ image: target, pgVersion: version, error: null })
@@ -651,7 +761,12 @@ export async function upgradeMinor(deps: BackupDeps, projectId: string) {
     const message = describeError(error);
     await db
       .update(managedDatabase)
-      .set({ error: `No se pudo actualizar: ${message}`.slice(0, 1000) })
+      .set({
+        error: tr(`No se pudo actualizar: ${message}`, `Could not upgrade: ${message}`).slice(
+          0,
+          1000,
+        ),
+      })
       .where(eq(managedDatabase.projectId, projectId));
     await recordDbEvent(db, projectId, name, 'upgrade_failed', message.slice(0, 1000));
     result = `failed: ${message}`;
@@ -728,7 +843,10 @@ export async function backupAll(
     else skipped++;
   }
   const purged = await applyRetention(deps);
-  return `copias programadas: ${ok} ok, ${failed} fallidas, ${skipped} saltadas (ocupadas); ${purged} borradas por retención`;
+  return tr(
+    `copias programadas: ${ok} ok, ${failed} fallidas, ${skipped} saltadas (ocupadas); ${purged} borradas por retención`,
+    `scheduled backups: ${ok} ok, ${failed} failed, ${skipped} skipped (busy); ${purged} removed by retention`,
+  );
 }
 
 // Retención (D4). Nunca borra copias manuales vigentes (sin caducidad) ni copias en curso.

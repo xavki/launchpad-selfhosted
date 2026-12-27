@@ -1,3 +1,4 @@
+import { getLang, tr } from '@launchpad/shared';
 import type {
   AlertInfo,
   AlertsStatus,
@@ -47,8 +48,11 @@ function toClientError(status: number, data: unknown): ApiClientError {
   }
   const message =
     status >= 502 && status <= 504
-      ? `Launchpad no responde (${status}): puede estar reiniciándose. Inténtalo en unos segundos`
-      : `Error ${status}`;
+      ? tr(
+          `Launchpad no responde (${status}): puede estar reiniciándose. Inténtalo en unos segundos`,
+          `Launchpad is not responding (${status}): it may be restarting. Try again in a few seconds`,
+        )
+      : tr(`Error ${status}`, `Error ${status}`);
   return new ApiClientError(status, { error: 'HTTP_ERROR', message });
 }
 
@@ -57,7 +61,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const response = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      'accept-language': getLang(),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     // Sin límite, una API colgada sería un «Cargando…» sin fin.
     signal: AbortSignal.timeout(30_000),
@@ -77,7 +84,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export async function streamProblem(url: string): Promise<string | null> {
   const controller = new AbortController();
   try {
-    const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'accept-language': getLang() },
+      signal: controller.signal,
+    });
     if (response.ok) return null;
     return errorMessage(toClientError(response.status, await response.json().catch(() => null)));
   } catch (error) {
@@ -185,7 +196,7 @@ export const api = {
       xhr.onload = () =>
         xhr.status < 400 ? resolve() : reject(toClientError(xhr.status, xhr.response));
       // El mismo tipo de error que da fetch cuando no hay conexión.
-      xhr.onerror = () => reject(new TypeError('sin conexión'));
+      xhr.onerror = () => reject(new TypeError(tr('sin conexión', 'offline')));
       xhr.send(file);
     }),
   rotateDatabasePassword: (id: string) =>
@@ -277,13 +288,20 @@ export function errorMessage(error: unknown): string {
     if (issues.length > 0) return `${message}: ${issues.map((i) => i.message).join('. ')}`;
     // Lo primero que ve quien instala Launchpad y entra por otra dirección.
     if (code === 'CSRF_REJECTED') {
-      return `${message}: entra por la dirección configurada en WEB_ORIGIN, o corrígela en el servidor`;
+      return tr(
+        `${message}: entra por la dirección configurada en WEB_ORIGIN, o corrígela en el servidor`,
+        `${message}: use the address configured in WEB_ORIGIN, or fix it on the server`,
+      );
     }
     return message;
   }
   if (error instanceof DOMException && error.name === 'TimeoutError') {
-    return 'Launchpad no ha contestado a tiempo. Si era una acción, puede que se haya hecho: compruébalo antes de repetirla';
+    return tr(
+      'Launchpad no ha contestado a tiempo. Si era una acción, puede que se haya hecho: compruébalo antes de repetirla',
+      'Launchpad did not answer in time. If this was an action, it may have gone through: check before repeating it',
+    );
   }
-  if (error instanceof TypeError) return 'No se pudo conectar con la API';
-  return 'Error inesperado';
+  if (error instanceof TypeError)
+    return tr('No se pudo conectar con la API', 'Could not connect to the API');
+  return tr('Error inesperado', 'Unexpected error');
 }

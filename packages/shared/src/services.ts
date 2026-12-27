@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { z } from 'zod';
 
 // «Servicios del servidor» (Fase 6b): todos los contenedores de la máquina, también los ajenos a
@@ -136,13 +137,19 @@ export function isAllInterfaces(hostIp: string): boolean {
 // Nombres de contenedor de Docker: [a-zA-Z0-9][a-zA-Z0-9_.-]+. Se valida antes de usarlo en una clave de
 // Redis, en la BD o para buscarlo (siempre por nombre exacto en la lista, nunca construyendo rutas).
 export const CONTAINER_NAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-export const containerNameSchema = z
-  .string()
-  .regex(CONTAINER_NAME_REGEX, 'Nombre de contenedor inválido');
+export const containerNameSchema = z.string().regex(CONTAINER_NAME_REGEX, {
+  error: () => tr('Nombre de contenedor inválido', 'Invalid container name'),
+});
 
 export const logOptInSchema = z.strictObject({
   // El aviso de que Launchpad no puede ocultar sus secretos tiene que aceptarse explícitamente.
-  acknowledge: z.literal(true, 'Hay que aceptar el aviso: Launchpad no puede ocultar sus secretos'),
+  acknowledge: z.literal(true, {
+    error: () =>
+      tr(
+        'Hay que aceptar el aviso: Launchpad no puede ocultar sus secretos',
+        'You must accept the warning: Launchpad cannot hide its secrets',
+      ),
+  }),
 });
 
 // ── Redis ──

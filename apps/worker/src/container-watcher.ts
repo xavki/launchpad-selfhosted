@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type Docker from 'dockerode';
 import { and, eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
@@ -120,7 +121,12 @@ export class ContainerWatcher {
             continue;
           }
           void this.handle(event).catch((error: unknown) =>
-            this.deps.log(`evento de Docker no procesado: ${describeError(error)}`),
+            this.deps.log(
+              tr(
+                `evento de Docker no procesado: ${describeError(error)}`,
+                `Docker event not processed: ${describeError(error)}`,
+              ),
+            ),
           );
         }
       });
@@ -133,7 +139,10 @@ export class ContainerWatcher {
       stream.on('error', reconnect);
     } catch (error) {
       this.deps.log(
-        `no se pudo escuchar los eventos de Docker: ${describeError(error)}; reintento en 5 s`,
+        tr(
+          `no se pudo escuchar los eventos de Docker: ${describeError(error)}; reintento en 5 s`,
+          `could not listen to Docker events: ${describeError(error)}; retrying in 5 s`,
+        ),
       );
       if (!this.stopped) setTimeout(() => void this.connect(), 5000);
     }
@@ -176,7 +185,10 @@ export class ContainerWatcher {
         projectId,
         kind: 'container_down',
         deploymentId,
-        message: 'La app no responde a su healthcheck (unhealthy)',
+        message: tr(
+          'La app no responde a su healthcheck (unhealthy)',
+          'The app is not answering its healthcheck (unhealthy)',
+        ),
       });
       return 'alert:unhealthy';
     }
@@ -202,7 +214,10 @@ export class ContainerWatcher {
         projectId,
         kind: 'restart_loop',
         deploymentId,
-        message: `${RESTART_LOOP.count} o más caídas en ${RESTART_LOOP.windowMs / 60000} min. Última: ${description}.`,
+        message: tr(
+          `${RESTART_LOOP.count} o más caídas en ${RESTART_LOOP.windowMs / 60000} min. Última: ${description}.`,
+          `${RESTART_LOOP.count} or more crashes in ${RESTART_LOOP.windowMs / 60000} min. Last: ${description}.`,
+        ),
       });
     }
     return exit.oomKilled ? 'alert:oom' : 'alert:die';
@@ -225,7 +240,10 @@ export class ContainerWatcher {
       await this.deps.alerter.notify({
         projectId,
         kind: 'db_down',
-        message: 'La base de datos no responde a su healthcheck (unhealthy)',
+        message: tr(
+          'La base de datos no responde a su healthcheck (unhealthy)',
+          'The database is not answering its healthcheck (unhealthy)',
+        ),
       });
       return 'alert:db-unhealthy';
     }
@@ -234,7 +252,10 @@ export class ContainerWatcher {
     await this.deps.alerter.notify({
       projectId,
       kind: 'db_down',
-      message: `La base de datos se ha detenido (código ${exitCode ?? 'desconocido'}). Docker la reinicia sola; si se repite, revisa sus logs.`,
+      message: tr(
+        `La base de datos se ha detenido (código ${exitCode ?? 'desconocido'}). Docker la reinicia sola; si se repite, revisa sus logs.`,
+        `The database has stopped (code ${exitCode ?? 'desconocido'}). Docker restarts it on its own; if it keeps happening, check its logs.`,
+      ),
     });
     return 'alert:db-die';
   }
@@ -265,7 +286,10 @@ export class ContainerWatcher {
       projectId,
       kind: 'restart_loop',
       deploymentId,
-      message: `${RESTART_LOOP.count} o más reinicios en ${RESTART_LOOP.windowMs / 60000} min (RestartCount ${count}).`,
+      message: tr(
+        `${RESTART_LOOP.count} o más reinicios en ${RESTART_LOOP.windowMs / 60000} min (RestartCount ${count}).`,
+        `${RESTART_LOOP.count} or more restarts in ${RESTART_LOOP.windowMs / 60000} min (RestartCount ${count}).`,
+      ),
     });
   }
 }

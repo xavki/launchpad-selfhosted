@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { deployment, project, projectEnvVar, type Db, type ProjectEnvVarRow } from '@launchpad/db';
@@ -55,11 +56,13 @@ function nameParam(params: unknown): string {
 }
 
 function notFound(): HttpError {
-  return new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+  return new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
 }
 
 function invalidName(message: string): HttpError {
-  return new HttpError(400, 'VALIDATION_ERROR', 'Datos inválidos', [{ path: 'name', message }]);
+  return new HttpError(400, 'VALIDATION_ERROR', tr('Datos inválidos', 'Invalid data'), [
+    { path: 'name', message },
+  ]);
 }
 
 // Bloquea la fila del proyecto hasta el final de la transacción: dos cambios simultáneos no pueden
@@ -87,7 +90,10 @@ function assertLimits(finalSet: Map<string, number>) {
     throw new HttpError(
       400,
       'ENV_LIMIT',
-      `Máximo ${ENV_VAR_LIMITS.perProject} variables por proyecto`,
+      tr(
+        `Máximo ${ENV_VAR_LIMITS.perProject} variables por proyecto`,
+        `Maximum ${ENV_VAR_LIMITS.perProject} variables per project`,
+      ),
     );
   }
   let total = 0;
@@ -96,7 +102,10 @@ function assertLimits(finalSet: Map<string, number>) {
     throw new HttpError(
       400,
       'ENV_LIMIT',
-      `Las variables de un proyecto no pueden ocupar más de ${ENV_VAR_LIMITS.totalBytes / 1024} KB en total`,
+      tr(
+        `Las variables de un proyecto no pueden ocupar más de ${ENV_VAR_LIMITS.totalBytes / 1024} KB en total`,
+        `A project's variables cannot take up more than ${ENV_VAR_LIMITS.totalBytes / 1024} KB in total`,
+      ),
     );
   }
 }
@@ -149,7 +158,14 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
   function requireKeys(): Keyring {
     const keys = keyringFromEnv(app.env);
     if (!keys) {
-      throw new HttpError(503, 'MASTER_KEY_MISSING', 'Falta MASTER_KEY en el entorno de la API');
+      throw new HttpError(
+        503,
+        'MASTER_KEY_MISSING',
+        tr(
+          'Falta MASTER_KEY en el entorno de la API',
+          'MASTER_KEY is missing from the API environment',
+        ),
+      );
     }
     return keys;
   }
@@ -211,8 +227,8 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
       let value = input.value;
       if (value === undefined) {
         if (!existing) {
-          throw new HttpError(400, 'VALIDATION_ERROR', 'Datos inválidos', [
-            { path: 'value', message: 'Falta el valor' },
+          throw new HttpError(400, 'VALIDATION_ERROR', tr('Datos inválidos', 'Invalid data'), [
+            { path: 'value', message: tr('Falta el valor', 'The value is missing') },
           ]);
         }
         try {
@@ -222,7 +238,10 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
           throw new HttpError(
             409,
             'DECRYPT_FAILED',
-            'No se pudo descifrar el valor guardado: vuelve a introducirlo',
+            tr(
+              'No se pudo descifrar el valor guardado: vuelve a introducirlo',
+              'The saved value could not be decrypted: enter it again',
+            ),
           );
         }
       }
@@ -249,7 +268,8 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
         .delete(projectEnvVar)
         .where(and(eq(projectEnvVar.projectId, id), eq(projectEnvVar.name, name)))
         .returning({ scope: projectEnvVar.scope });
-      if (!deleted) throw new HttpError(404, 'NOT_FOUND', 'Variable no encontrada');
+      if (!deleted)
+        throw new HttpError(404, 'NOT_FOUND', tr('Variable no encontrada', 'Variable not found'));
       await bumpVersions(tx, id, new Set([deleted.scope]));
     });
     return reply.status(204).send();
@@ -292,7 +312,10 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
           const issue =
             envVarNameIssue(entry.name, scope) ??
             (bytes > ENV_VAR_LIMITS.valueBytes
-              ? `Máximo ${ENV_VAR_LIMITS.valueBytes / 1024} KB por valor`
+              ? tr(
+                  `Máximo ${ENV_VAR_LIMITS.valueBytes / 1024} KB por valor`,
+                  `Maximum ${ENV_VAR_LIMITS.valueBytes / 1024} KB per value`,
+                )
               : null);
           return {
             line: entry.line,
@@ -317,13 +340,20 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
           throw new HttpError(
             400,
             'IMPORT_INVALID',
-            'Hay líneas con errores: corrígelas antes de importar',
+            tr(
+              'Hay líneas con errores: corrígelas antes de importar',
+              'Some lines have errors: fix them before importing',
+            ),
           );
         }
         const dbEnv = await managedDbEnvName(tx, id);
         if (dbEnv && entries.some((e) => e.name === dbEnv)) throw envConflictError(dbEnv);
         if (entries.length === 0) {
-          throw new HttpError(400, 'IMPORT_EMPTY', 'No hay ninguna variable que importar');
+          throw new HttpError(
+            400,
+            'IMPORT_EMPTY',
+            tr('No hay ninguna variable que importar', 'There are no variables to import'),
+          );
         }
         const finalSet = new Map(vars.map((v) => [v.name, plaintextBytes(v.valueEnc)]));
         for (const entry of parsed.entries) finalSet.set(entry.name, utf8Bytes(entry.value));
@@ -357,7 +387,12 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
     if (!proj) throw notFound();
     await assertDatabaseNotBeingReplaced(app.db, id);
     const created = await createApplyDeployment(app.db, id);
-    if (!created) throw new HttpError(409, 'NOT_RUNNING', 'El proyecto no está en marcha');
+    if (!created)
+      throw new HttpError(
+        409,
+        'NOT_RUNNING',
+        tr('El proyecto no está en marcha', 'The project is not running'),
+      );
     await enqueueOrFail(request, created.id);
     const { log, containerName, ...rest } = created;
     const body: Deployment = {
@@ -376,19 +411,28 @@ export const envVarRoutes: FastifyPluginAsync = async (app) => {
     try {
       await app.deployQueue.enqueue(deploymentId);
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar «Aplicar variables»');
+      request.log.error(
+        error,
+        tr('no se pudo encolar «Aplicar variables»', 'could not enqueue «Apply variables»'),
+      );
       await app.db
         .update(deployment)
         .set({
           status: 'failed',
-          error: 'No se pudo encolar (cola no disponible)',
+          error: tr(
+            'No se pudo encolar (cola no disponible)',
+            'Could not enqueue (queue not available)',
+          ),
           finishedAt: new Date(),
         })
         .where(eq(deployment.id, deploymentId));
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
   }

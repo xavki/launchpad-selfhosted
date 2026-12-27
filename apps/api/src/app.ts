@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import Fastify, { type FastifyError } from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -9,6 +10,7 @@ import { SESSION_COOKIE } from './auth/session';
 import type { DeployQueue } from './deploy-queue';
 import type { Env } from './env';
 import type { LogStreamOptions } from './lib/log-stream';
+import { registerLanguage } from './lib/language';
 import { HttpError } from './lib/errors';
 import { authRoutes } from './routes/auth';
 import { databaseRoutes, type DatabaseOptions } from './routes/database';
@@ -82,6 +84,9 @@ export async function buildApp({
   app.decorate('deployQueue', deployQueue);
   app.decorateRequest('admin', null);
 
+  // Primero, para que también los errores de los demás hooks salgan en el idioma de la petición.
+  registerLanguage(app);
+
   await app.register(helmet);
   await app.register(cookie);
   // global: false → el rate limit solo se aplica a las rutas que lo configuran (login).
@@ -93,7 +98,10 @@ export async function buildApp({
       return new HttpError(
         429,
         'RATE_LIMITED',
-        `Demasiados intentos. Reintenta en ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}.`,
+        tr(
+          `Demasiados intentos. Reintenta en ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}.`,
+          `Too many attempts. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+        ),
       );
     },
   });
@@ -109,13 +117,20 @@ export async function buildApp({
     if (SAFE_METHODS.has(request.method)) return;
     const origin = request.headers.origin;
     if (origin !== undefined && origin !== env.WEB_ORIGIN) {
-      throw new HttpError(403, 'CSRF_REJECTED', 'Origen no permitido');
+      throw new HttpError(403, 'CSRF_REJECTED', tr('Origen no permitido', 'Origin not allowed'));
     }
     const hasSessionCookie = request.cookies[SESSION_COOKIE] !== undefined;
     const sameOrigin =
       origin === env.WEB_ORIGIN || request.headers['sec-fetch-site'] === 'same-origin';
     if (hasSessionCookie && !sameOrigin) {
-      throw new HttpError(403, 'CSRF_REJECTED', 'Petición con sesión sin origen verificable');
+      throw new HttpError(
+        403,
+        'CSRF_REJECTED',
+        tr(
+          'Petición con sesión sin origen verificable',
+          'Request with a session but no verifiable origin',
+        ),
+      );
     }
   });
 
@@ -133,12 +148,18 @@ export async function buildApp({
     }
     // Errores inesperados: se registran completos, pero al cliente no se le filtran detalles internos.
     request.log.error(error);
-    const body: ApiError = { error: 'INTERNAL_ERROR', message: 'Error interno del servidor' };
+    const body: ApiError = {
+      error: 'INTERNAL_ERROR',
+      message: tr('Error interno del servidor', 'Internal server error'),
+    };
     return reply.status(500).send(body);
   });
 
   app.setNotFoundHandler((_request, reply) => {
-    const body: ApiError = { error: 'NOT_FOUND', message: 'Ruta no encontrada' };
+    const body: ApiError = {
+      error: 'NOT_FOUND',
+      message: tr('Ruta no encontrada', 'Route not found'),
+    };
     return reply.status(404).send(body);
   });
 

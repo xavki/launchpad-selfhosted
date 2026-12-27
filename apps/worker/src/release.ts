@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { Writable } from 'node:stream';
 import type Docker from 'dockerode';
 import type { ReleaseStatus, SecretValue } from '@launchpad/shared';
@@ -91,11 +92,22 @@ export async function runReleaseCommand(
     .inspect()
     .catch(() => null);
   if (!image)
-    throw new ReleaseSetupError(`La imagen de release ${spec.imageTag} no existe en Docker`);
+    throw new ReleaseSetupError(
+      tr(
+        `La imagen de release ${spec.imageTag} no existe en Docker`,
+        `Release image ${spec.imageTag} does not exist in Docker`,
+      ),
+    );
   if (isRootUser(image.Config.User)) {
     throw new ReleaseSetupError(
-      `La imagen de release se ejecuta como root (USER "${image.Config.User || 'sin definir'}"). ` +
-        'Añade un USER sin privilegios a esa etapa del Dockerfile.',
+      tr(
+        `La imagen de release se ejecuta como root (USER "${image.Config.User || tr('sin definir', 'not set')}"). `,
+        `The release image runs as root (USER "${image.Config.User || tr('sin definir', 'not set')}"). `,
+      ) +
+        tr(
+          'Añade un USER sin privilegios a esa etapa del Dockerfile.',
+          'Add an unprivileged USER to that stage of the Dockerfile.',
+        ),
     );
   }
 
@@ -119,9 +131,14 @@ export async function runReleaseCommand(
   });
   assertSafeSpec(containerSpec);
 
-  const what = spec.command ? JSON.stringify(spec.command) : 'el CMD de la imagen';
+  const what = spec.command
+    ? JSON.stringify(spec.command)
+    : tr('el CMD de la imagen', 'the image CMD');
   log.info(
-    `Release: ${mask(what)} con ${spec.imageTag} (timeout ${spec.timeoutSeconds} s, CPU ${input.limits.cpus}, RAM ${input.limits.memoryMb} MB)`,
+    tr(
+      `Release: ${mask(what)} con ${spec.imageTag} (timeout ${spec.timeoutSeconds} s, CPU ${input.limits.cpus}, RAM ${input.limits.memoryMb} MB)`,
+      `Release: ${mask(what)} with ${spec.imageTag} (timeout ${spec.timeoutSeconds} s, CPU ${input.limits.cpus}, RAM ${input.limits.memoryMb} MB)`,
+    ),
   );
 
   const container = await docker.createContainer(containerSpec);
@@ -169,7 +186,12 @@ export async function runReleaseCommand(
     stdout.flushRest();
     stderr.flushRest();
     if (lines > RELEASE_MAX_LINES) {
-      log.info(`(${lines - RELEASE_MAX_LINES} líneas más del release no se copian al log)`);
+      log.info(
+        tr(
+          `(${lines - RELEASE_MAX_LINES} líneas más del release no se copian al log)`,
+          `(${lines - RELEASE_MAX_LINES} more release lines are not copied to the log)`,
+        ),
+      );
     }
     const durationMs = Date.now() - started;
     if (outcome === 'timeout') return { status: 'timeout', exitCode: null, durationMs };

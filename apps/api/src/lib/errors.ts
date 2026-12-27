@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import type { z } from 'zod';
 
 // Error HTTP controlado: el manejador global lo convierte en una respuesta JSON coherente.
@@ -19,7 +20,7 @@ export function parseOrThrow<T extends z.ZodType>(schema: T, data: unknown): z.o
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'Datos inválidos',
+      tr('Datos inválidos', 'Invalid data'),
       result.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
     );
   }

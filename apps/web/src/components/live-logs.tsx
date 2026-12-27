@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useState, type ReactNode } from 'react';
 import { LogPane, StreamStatus } from '@/components/log-viewer';
 import { formatTime } from '@/lib/format';
@@ -21,7 +22,9 @@ export function Sparkline({
 }) {
   const [hover, setHover] = useState<number | null>(null);
   if (points.length < 2) {
-    return <p className="text-muted-foreground text-xs">Recogiendo datos…</p>;
+    return (
+      <p className="text-muted-foreground text-xs">{tr('Recogiendo datos…', 'Collecting data…')}</p>
+    );
   }
   const width = 240;
   const height = 48;
@@ -40,7 +43,10 @@ export function Sparkline({
         preserveAspectRatio="none"
         className="h-12 w-full text-sky-600 dark:text-sky-400"
         role="img"
-        aria-label={`${label}: ${points.length} muestras de la última hora, actual ${format(points.at(-1)!.value)}`}
+        aria-label={tr(
+          `${label}: ${points.length} muestras de la última hora, actual ${format(points.at(-1)!.value)}`,
+          `${label}: ${points.length} samples from the last hour, current ${format(points.at(-1)!.value)}`,
+        )}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -115,7 +121,7 @@ export function LiveLogViewer({ url, label, hint }: { url: string; label: string
   return (
     <div className="space-y-1">
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <StreamStatus stream={stream} ended="Desactivados" />
+        <StreamStatus stream={stream} ended={tr('Desactivados', 'Disabled')} />
         <span>· {hint}</span>
       </div>
       <LogPane
@@ -123,7 +129,9 @@ export function LiveLogViewer({ url, label, hint }: { url: string; label: string
         lines={lines}
         className="bg-muted h-64 rounded-md p-3 whitespace-pre-wrap"
       >
-        {lines.length === 0 ? 'Esperando líneas del contenedor…' : lines.join('\n')}
+        {lines.length === 0
+          ? tr('Esperando líneas del contenedor…', 'Waiting for lines from the container…')
+          : lines.join('\n')}
       </LogPane>
     </div>
   );

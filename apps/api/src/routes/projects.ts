@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
@@ -66,16 +67,23 @@ export function webhookUrl(env: Env, projectId: string): string {
   return `${env.WEB_ORIGIN}/api/webhooks/github/${projectId}`;
 }
 
-const CONFLICT_MESSAGES: Record<string, string> = {
-  project_name_unique: 'Ya existe un proyecto con ese nombre',
-  project_subdomain_unique: 'Ese subdominio ya está en uso',
-};
+const conflictMessages = (): Record<string, string> => ({
+  project_name_unique: tr(
+    'Ya existe un proyecto con ese nombre',
+    'A project with that name already exists',
+  ),
+  project_subdomain_unique: tr('Ese subdominio ya está en uso', 'That subdomain is already in use'),
+});
 
 // Convierte una violación de UNIQUE en un 409 legible; el resto de errores se propaga.
 function rethrowConflict(error: unknown): never {
   const constraint = uniqueViolationConstraint(error);
   if (constraint) {
-    throw new HttpError(409, 'CONFLICT', CONFLICT_MESSAGES[constraint] ?? 'Valor duplicado');
+    throw new HttpError(
+      409,
+      'CONFLICT',
+      conflictMessages()[constraint] ?? tr('Valor duplicado', 'Duplicate value'),
+    );
   }
   throw error;
 }
@@ -86,7 +94,7 @@ function parseId(params: unknown): string {
 }
 
 function notFound(): HttpError {
-  return new HttpError(404, 'NOT_FOUND', 'Proyecto no encontrado');
+  return new HttpError(404, 'NOT_FOUND', tr('Proyecto no encontrado', 'Project not found'));
 }
 
 export const projectRoutes: FastifyPluginAsync = async (app) => {
@@ -97,8 +105,11 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   // Además de la lista fija (Zod + CHECK en la BD), los reservados por entorno (n8n, grafana...).
   function assertNotReserved(subdomain: string | undefined) {
     if (subdomain && isReservedSubdomain(subdomain, app.env.RESERVED_SUBDOMAINS)) {
-      throw new HttpError(400, 'VALIDATION_ERROR', 'Datos inválidos', [
-        { path: 'subdomain', message: 'Ese subdominio está reservado' },
+      throw new HttpError(400, 'VALIDATION_ERROR', tr('Datos inválidos', 'Invalid data'), [
+        {
+          path: 'subdomain',
+          message: tr('Ese subdominio está reservado', 'That subdomain is reserved'),
+        },
       ]);
     }
   }
@@ -139,11 +150,17 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     try {
       await app.deployQueue.enqueueOperation(kind, id);
     } catch (error) {
-      request.log.error(error, `no se pudo encolar la operación ${kind}`);
+      request.log.error(
+        error,
+        tr(`no se pudo encolar la operación ${kind}`, `could not enqueue operation ${kind}`),
+      );
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible. Reintenta en un momento.',
+          'The queue is not available. Try again in a moment.',
+        ),
       );
     }
   }
@@ -242,7 +259,10 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     // la reconciliación periódica del worker también lo corrige.
     if (row.subdomain !== before.subdomain) {
       await app.deployQueue.enqueueOperation('sync', id).catch((error: unknown) => {
-        request.log.error(error, 'no se pudo encolar la sincronización de la ruta');
+        request.log.error(
+          error,
+          tr('no se pudo encolar la sincronización de la ruta', 'could not enqueue the route sync'),
+        );
       });
     }
     return toProject(app.env, row, await runtimeOf(id), await hasDb(id));
@@ -269,14 +289,20 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         throw new HttpError(
           400,
           'CONFIRM_MISMATCH',
-          'El nombre escrito no coincide con el del proyecto',
+          tr(
+            'El nombre escrito no coincide con el del proyecto',
+            "The name you typed does not match the project's name",
+          ),
         );
       }
       if (db.operation !== null || db.status === 'creating' || db.status === 'deleting') {
         throw new HttpError(
           409,
           'DATABASE_BUSY',
-          'La base de datos está ocupada: espera a que termine para borrar',
+          tr(
+            'La base de datos está ocupada: espera a que termine para borrar',
+            'The database is busy: wait for it to finish before deleting',
+          ),
         );
       }
     }
@@ -285,7 +311,10 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       throw new HttpError(
         409,
         'DEPLOY_IN_PROGRESS',
-        'Hay un deploy en curso: espera a que termine para borrar',
+        tr(
+          'Hay un deploy en curso: espera a que termine para borrar',
+          'There is a deploy in progress: wait for it to finish before deleting',
+        ),
       );
     }
     // Primero se encola la limpieza (el worker retira ruta, contenedores, red y BD) y después se borra la
@@ -296,11 +325,17 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       if (finalBackup === null) await app.deployQueue.enqueueOperation('cleanup', id);
       else await app.deployQueue.enqueueCleanup(id, { finalBackup, projectName: row.name });
     } catch (error) {
-      request.log.error(error, 'no se pudo encolar la limpieza del proyecto');
+      request.log.error(
+        error,
+        tr('no se pudo encolar la limpieza del proyecto', 'could not enqueue the project cleanup'),
+      );
       throw new HttpError(
         503,
         'QUEUE_UNAVAILABLE',
-        'La cola no está disponible y no se ha borrado nada. Reintenta en un momento.',
+        tr(
+          'La cola no está disponible y no se ha borrado nada. Reintenta en un momento.',
+          'The queue is not available and nothing has been deleted. Try again in a moment.',
+        ),
       );
     }
     await app.db.delete(project).where(eq(project.id, id));
@@ -314,7 +349,11 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const [row] = await app.db.select({ id: project.id }).from(project).where(eq(project.id, id));
     if (!row) throw notFound();
     if ((await runtimeOf(id)).runtime !== 'running') {
-      throw new HttpError(409, 'NOT_RUNNING', 'El proyecto no está en marcha');
+      throw new HttpError(
+        409,
+        'NOT_RUNNING',
+        tr('El proyecto no está en marcha', 'The project is not running'),
+      );
     }
     await enqueue(request, 'stop', id);
     return reply.status(202).send({ status: 'stopping' });
@@ -326,19 +365,29 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (!row) throw notFound();
     const { runtime } = await runtimeOf(id);
     if (runtime === 'running')
-      throw new HttpError(409, 'ALREADY_RUNNING', 'El proyecto ya está en marcha');
+      throw new HttpError(
+        409,
+        'ALREADY_RUNNING',
+        tr('El proyecto ya está en marcha', 'The project is already running'),
+      );
     if (runtime === 'none') {
       throw new HttpError(
         409,
         'NOTHING_TO_START',
-        'El proyecto no tiene ninguna versión que arrancar',
+        tr(
+          'El proyecto no tiene ninguna versión que arrancar',
+          'The project has no version to start',
+        ),
       );
     }
     if (await hasActiveDeployment(app.db, id)) {
       throw new HttpError(
         409,
         'DEPLOY_IN_PROGRESS',
-        'Ya hay un deploy en curso para este proyecto',
+        tr(
+          'Ya hay un deploy en curso para este proyecto',
+          'There is already a deploy in progress for this project',
+        ),
       );
     }
     await assertDatabaseNotBeingReplaced(app.db, id);
@@ -354,7 +403,14 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const id = parseId(request.params);
     const { token } = parseOrThrow(repoTokenSchema, request.body);
     if (!app.env.MASTER_KEY) {
-      throw new HttpError(503, 'MASTER_KEY_MISSING', 'Falta MASTER_KEY en el entorno de la API');
+      throw new HttpError(
+        503,
+        'MASTER_KEY_MISSING',
+        tr(
+          'Falta MASTER_KEY en el entorno de la API',
+          'MASTER_KEY is missing from the API environment',
+        ),
+      );
     }
     const [row] = await app.db
       .update(project)
@@ -384,7 +440,14 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:id/webhook-secret', async (request) => {
     const id = parseId(request.params);
     if (!app.env.MASTER_KEY) {
-      throw new HttpError(503, 'MASTER_KEY_MISSING', 'Falta MASTER_KEY en el entorno de la API');
+      throw new HttpError(
+        503,
+        'MASTER_KEY_MISSING',
+        tr(
+          'Falta MASTER_KEY en el entorno de la API',
+          'MASTER_KEY is missing from the API environment',
+        ),
+      );
     }
     const secret = generateWebhookSecret();
     const [row] = await app.db

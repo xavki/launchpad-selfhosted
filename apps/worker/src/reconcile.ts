@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
   deployment,
@@ -62,7 +63,12 @@ export async function recoverStarting(deps: RuntimeDeps, log: Logger): Promise<n
     } catch (error) {
       // Que uno no se pueda resolver ahora (Docker o Caddy no responden) no deja a los demás a medias ni
       // impide que el worker arranque: se vuelve a intentar en la siguiente vuelta.
-      log(`recuperación: deploy ${dep.id}: error: ${describeError(error)}`);
+      log(
+        tr(
+          `recuperación: deploy ${dep.id}: error: ${describeError(error)}`,
+          `recovery: deploy ${dep.id}: error: ${describeError(error)}`,
+        ),
+      );
     }
   }
   return recovered;
@@ -78,8 +84,20 @@ async function recoverOne(deps: RuntimeDeps, dep: DeploymentRow, log: Logger): P
     // La ruta ya apunta a la versión nueva y está viva: se completa el cambio.
     await commitRelease(db, dep.projectId, dep.id);
     await removeStaleContainers(docker, dep.projectId, dep.id);
-    await appendNote(db, dep.id, 'Cambio de versión completado por la recuperación del worker');
-    log(`recuperación: deploy ${dep.id} completado (la ruta ya apuntaba a la versión nueva)`);
+    await appendNote(
+      db,
+      dep.id,
+      tr(
+        'Cambio de versión completado por la recuperación del worker',
+        'Version switch completed by the worker recovery',
+      ),
+    );
+    log(
+      tr(
+        `recuperación: deploy ${dep.id} completado (la ruta ya apuntaba a la versión nueva)`,
+        `recovery: deploy ${dep.id} completed (the route already pointed to the new version)`,
+      ),
+    );
     return;
   }
   // No llegó a cambiarse la ruta (o la versión nueva murió): la anterior sigue siendo la buena.
@@ -90,12 +108,21 @@ async function recoverOne(deps: RuntimeDeps, dep: DeploymentRow, log: Logger): P
   );
   // Un `start` de una versión que ya funcionó vuelve a `stopped`; un deploy nuevo queda `failed`.
   const wasRunningBefore = dep.runningAt !== null;
-  const error = 'El worker se detuvo durante el arranque de la versión';
+  const error = tr(
+    'El worker se detuvo durante el arranque de la versión',
+    'The worker stopped while the version was starting',
+  );
   await db
     .update(deployment)
     .set(
       wasRunningBefore
-        ? { status: 'stopped', error: 'El worker se detuvo mientras arrancaba esta versión' }
+        ? {
+            status: 'stopped',
+            error: tr(
+              'El worker se detuvo mientras arrancaba esta versión',
+              'The worker stopped while this version was starting',
+            ),
+          }
         : { status: 'failed', error, finishedAt: new Date() },
     )
     .where(and(eq(deployment.id, dep.id), eq(deployment.status, 'starting')));
@@ -109,7 +136,10 @@ async function recoverOne(deps: RuntimeDeps, dep: DeploymentRow, log: Logger): P
     });
   }
   log(
-    `recuperación: deploy ${dep.id} ${wasRunningBefore ? 'vuelve a stopped' : 'marcado como fallido'}`,
+    tr(
+      `recuperación: deploy ${dep.id} ${wasRunningBefore ? 'vuelve a stopped' : tr('marcado como fallido', 'marked as failed')}`,
+      `recovery: deploy ${dep.id} ${wasRunningBefore ? 'vuelve a stopped' : tr('marcado como fallido', 'marked as failed')}`,
+    ),
   );
 }
 
@@ -173,7 +203,12 @@ export async function reconcileProject(
   } catch (error) {
     if (!(error instanceof RuntimeError)) throw error;
     routable = false;
-    log(`reconciliación: ${proj.name}: ${error.message}`);
+    log(
+      tr(
+        `reconciliación: ${proj.name}: ${error.message}`,
+        `reconciliation: ${proj.name}: ${error.message}`,
+      ),
+    );
   }
 
   if (running) {
@@ -184,13 +219,20 @@ export async function reconcileProject(
     if (!info) {
       // La ruta se mantiene (Caddy responderá 502) y se avisa (Fase 6; la espera mínima evita repetirlo en
       // cada vuelta). No se recrea solo: alguien lo borró a mano y conviene que lo vea.
-      log(`reconciliación: ${proj.name}: falta el contenedor ${name} del deploy en marcha`);
+      log(
+        tr(
+          `reconciliación: ${proj.name}: falta el contenedor ${name} del deploy en marcha`,
+          `reconciliation: ${proj.name}: container ${name} of the running deploy is missing`,
+        ),
+      );
       await deps.alerter?.notify({
         projectId: proj.id,
         kind: 'container_down',
         deploymentId: running.id,
-        message:
+        message: tr(
           'Falta el contenedor de la versión en marcha (¿se borró a mano?). Vuelve a desplegar, o para el proyecto y arráncalo.',
+          'The container of the running version is missing (deleted by hand?). Deploy again, or stop the project and start it.',
+        ),
       });
     } else {
       assertOwned(
@@ -200,7 +242,12 @@ export async function reconcileProject(
       if (!info.State.Running) {
         await docker.getContainer(info.Id).start();
         fixed = true;
-        log(`reconciliación: ${proj.name}: contenedor ${name} arrancado de nuevo`);
+        log(
+          tr(
+            `reconciliación: ${proj.name}: contenedor ${name} arrancado de nuevo`,
+            `reconciliation: ${proj.name}: container ${name} started again`,
+          ),
+        );
       }
     }
     if (routable)
@@ -219,13 +266,23 @@ export async function reconcileProject(
     if (desired) await caddy.upsertRoute(desired);
     else await caddy.deleteRoute(routeId);
     fixed = true;
-    log(`reconciliación: ${proj.name}: ruta de Caddy corregida`);
+    log(
+      tr(
+        `reconciliación: ${proj.name}: ruta de Caddy corregida`,
+        `reconciliation: ${proj.name}: Caddy route fixed`,
+      ),
+    );
   }
 
   // Contenedores de versiones antiguas que quedaron vivos (p. ej. el worker murió antes de pararlos).
   if ((await removeStaleContainers(docker, proj.id, running?.id ?? null)) > 0) {
     fixed = true;
-    log(`reconciliación: ${proj.name}: contenedores antiguos retirados`);
+    log(
+      tr(
+        `reconciliación: ${proj.name}: contenedores antiguos retirados`,
+        `reconciliation: ${proj.name}: old containers removed`,
+      ),
+    );
   }
   return fixed ? 'fixed' : 'ok';
 }
@@ -269,9 +326,19 @@ export async function restoreMissingRoutes(deps: RuntimeDeps, log: Logger): Prom
       const route = proxyRoute(proj.id, host, upstreamFor(deploymentId, port));
       if (!still || !(await caddy.addMissingRoute(route))) continue;
       restored++;
-      log(`reconciliación: ${proj.name}: ruta de Caddy repuesta (se había perdido)`);
+      log(
+        tr(
+          `reconciliación: ${proj.name}: ruta de Caddy repuesta (se había perdido)`,
+          `reconciliation: ${proj.name}: Caddy route restored (it had been lost)`,
+        ),
+      );
     } catch (error) {
-      log(`reconciliación: ${proj.name}: no se pudo reponer su ruta: ${describeError(error)}`);
+      log(
+        tr(
+          `reconciliación: ${proj.name}: no se pudo reponer su ruta: ${describeError(error)}`,
+          `reconciliation: ${proj.name}: could not restore its route: ${describeError(error)}`,
+        ),
+      );
     }
   }
   const external = await db.select({ id: externalRoute.id }).from(externalRoute);
@@ -290,7 +357,12 @@ export async function reconcileAll(deps: RuntimeDeps, log: Logger) {
       results[proj.id] = await reconcileProject(deps, proj, log);
     } catch (error) {
       results[proj.id] = 'error';
-      log(`reconciliación: ${proj.name}: error: ${describeError(error)}`);
+      log(
+        tr(
+          `reconciliación: ${proj.name}: error: ${describeError(error)}`,
+          `reconciliation: ${proj.name}: error: ${describeError(error)}`,
+        ),
+      );
     }
   }
 
@@ -307,7 +379,12 @@ export async function reconcileAll(deps: RuntimeDeps, log: Logger) {
       if (deps.dbLocks) await deps.dbLocks.tryRun(row.projectId, run);
       else await run();
     } catch (error) {
-      log(`reconciliación: BD de ${row.projectId}: error: ${describeError(error)}`);
+      log(
+        tr(
+          `reconciliación: BD de ${row.projectId}: error: ${describeError(error)}`,
+          `reconciliation: database of ${row.projectId}: error: ${describeError(error)}`,
+        ),
+      );
     }
   }
 
@@ -315,7 +392,12 @@ export async function reconcileAll(deps: RuntimeDeps, log: Logger) {
   try {
     await reconcileExternalRoutes(deps, log);
   } catch (error) {
-    log(`reconciliación: rutas externas: error: ${describeError(error)}`);
+    log(
+      tr(
+        `reconciliación: rutas externas: error: ${describeError(error)}`,
+        `reconciliation: external routes: error: ${describeError(error)}`,
+      ),
+    );
   }
 
   // Recursos de proyectos que no están en la BD: solo se avisan (nunca se borra un volumen de datos).
@@ -328,7 +410,10 @@ export async function reconcileAll(deps: RuntimeDeps, log: Logger) {
   ).filter((c) => c.Labels[LABELS.project] && !known.has(c.Labels[LABELS.project]!));
   if (orphanRoutes.length > 0 || orphanContainers.length > 0) {
     log(
-      `reconciliación: recursos de proyectos inexistentes (no se borran automáticamente): ${orphanRoutes.length} rutas, ${orphanContainers.length} contenedores`,
+      tr(
+        `reconciliación: recursos de proyectos inexistentes (no se borran automáticamente): ${orphanRoutes.length} rutas, ${orphanContainers.length} contenedores`,
+        `reconciliation: resources of projects that do not exist (not removed automatically): ${orphanRoutes.length} routes, ${orphanContainers.length} containers`,
+      ),
     );
   }
   return { results, orphanRoutes, orphanContainers: orphanContainers.length };

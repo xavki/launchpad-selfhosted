@@ -1,3 +1,5 @@
+import { tr } from './i18n';
+
 // Monitorización (Fase 6): métricas por contenedor, logs de la app en vivo y alertas a Discord.
 //
 // Solo el worker habla con Docker. Escribe métricas y logs en Redis; la API los lee de ahí y los
@@ -55,12 +57,21 @@ export function describeExit(
 ): string {
   if (exit.oomKilled) {
     return exit.memoryLimitMb
-      ? `Sin memoria: superó su límite de ${exit.memoryLimitMb} MB y Docker lo mató (OOM)`
-      : 'Sin memoria: superó su límite y Docker lo mató (OOM)';
+      ? tr(
+          `Sin memoria: superó su límite de ${exit.memoryLimitMb} MB y Docker lo mató (OOM)`,
+          `Out of memory: it exceeded its ${exit.memoryLimitMb} MB limit and Docker killed it (OOM)`,
+        )
+      : tr(
+          'Sin memoria: superó su límite y Docker lo mató (OOM)',
+          'Out of memory: it exceeded its limit and Docker killed it (OOM)',
+        );
   }
   return exit.exitCode === null
-    ? 'El contenedor se detuvo'
-    : `El contenedor terminó con código ${exit.exitCode}`;
+    ? tr('El contenedor se detuvo', 'The container stopped')
+    : tr(
+        `El contenedor terminó con código ${exit.exitCode}`,
+        `The container exited with code ${exit.exitCode}`,
+      );
 }
 
 export interface MetricsResponse {

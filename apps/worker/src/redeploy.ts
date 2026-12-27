@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, inArray, notExists } from 'drizzle-orm';
 import { deployment, managedDatabase, project, type Db } from '@launchpad/db';
 import { ACTIVE_DEPLOYMENT_STATUSES } from '@launchpad/shared';
@@ -67,13 +68,21 @@ export async function consumeRedeploy(
       .update(deployment)
       .set({
         status: 'failed',
-        error: 'No se pudo encolar el build (cola no disponible)',
+        error: tr(
+          'No se pudo encolar el build (cola no disponible)',
+          'Could not enqueue the build (queue not available)',
+        ),
         finishedAt: new Date(),
       })
       .where(eq(deployment.id, id));
     return null;
   }
-  log(`push pendiente de ${proj.name}: deploy ${id} encolado`);
+  log(
+    tr(
+      `push pendiente de ${proj.name}: deploy ${id} encolado`,
+      `pending push for ${proj.name}: deploy ${id} queued`,
+    ),
+  );
   return id;
 }
 

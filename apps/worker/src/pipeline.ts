@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { and, eq, gt, inArray, ne } from 'drizzle-orm';
@@ -47,10 +48,10 @@ export interface PipelineDeps extends RuntimeDeps {
 }
 
 const TRIGGER_TEXT: Record<string, string> = {
-  manual: 'deploy manual',
+  manual: tr('deploy manual', 'manual deploy'),
   webhook: 'push a GitHub',
   rollback: 'rollback',
-  env: '«Aplicar variables»',
+  env: tr('«Aplicar variables»', '«Apply variables»'),
 };
 
 // Fallo esperado (repo inexistente, build roto...): su mensaje va al log y a `deployment.error`.
@@ -64,9 +65,18 @@ export class DiscardedError extends BuildError {}
 // que la API antes de pasárselos a git. (La BD solo comprueba que la URL empiece por github.com.)
 export function validateSource(proj: Pick<ProjectRow, 'repoUrl' | 'branch'>) {
   const repoUrl = repoUrlSchema.safeParse(proj.repoUrl);
-  if (!repoUrl.success) throw new BuildError('URL del repositorio inválida: se rechaza el build');
+  if (!repoUrl.success)
+    throw new BuildError(
+      tr(
+        'URL del repositorio inválida: se rechaza el build',
+        'Invalid repository URL: build rejected',
+      ),
+    );
   const branch = branchSchema.safeParse(proj.branch);
-  if (!branch.success) throw new BuildError('Nombre de rama inválido: se rechaza el build');
+  if (!branch.success)
+    throw new BuildError(
+      tr('Nombre de rama inválido: se rechaza el build', 'Invalid branch name: build rejected'),
+    );
   return { repoUrl: repoUrl.data, branch: branch.data };
 }
 
@@ -136,7 +146,8 @@ export async function processDeployment(
     }
     imageTag = built.imageTag;
     clearTimeout(timer);
-    if (!claimed.sourceDeploymentId) sink.info(`Imagen construida: ${imageTag}`);
+    if (!claimed.sourceDeploymentId)
+      sink.info(tr(`Imagen construida: ${imageTag}`, `Image built: ${imageTag}`));
 
     // Ruta del healthcheck de esta versión: la copiada al crear el deploy o, si falta (deploys antiguos o
     // creados fuera de la API), la actual del proyecto. Se guarda la que se usa: un rollback futuro a esta
@@ -164,7 +175,10 @@ export async function processDeployment(
       sink,
     );
     sink.info(
-      `Deploy completado: ${built.project.subdomain}.${deps.config.baseDomain} sirve la versión nueva`,
+      tr(
+        `Deploy completado: ${built.project.subdomain}.${deps.config.baseDomain} sirve la versión nueva`,
+        `Deploy complete: ${built.project.subdomain}.${deps.config.baseDomain} is serving the new version`,
+      ),
     );
     outcome = { status: 'running', imageTag };
   } catch (error) {
@@ -174,7 +188,10 @@ export async function processDeployment(
     } else if (error instanceof CommitPendingError) {
       console.error(`[worker] deploy ${deploymentId}:`, error.message);
       sink.info(
-        'La ruta ya apunta a la versión nueva, pero no se pudo confirmar en la BD; se completará automáticamente',
+        tr(
+          'La ruta ya apunta a la versión nueva, pero no se pudo confirmar en la BD; se completará automáticamente',
+          'The route already points to the new version, but it could not be confirmed in the database; it will be completed automatically',
+        ),
       );
       outcome = { status: 'starting', imageTag: imageTag! };
     } else {
@@ -182,12 +199,15 @@ export async function processDeployment(
       const message = sink.mask(
         error instanceof BuildError || error instanceof RuntimeError
           ? error.message
-          : 'Error interno del worker (ver logs del worker)',
+          : tr(
+              'Error interno del worker (ver logs del worker)',
+              'Internal worker error (see the worker logs)',
+            ),
       );
       if (!(error instanceof BuildError || error instanceof RuntimeError)) {
         console.error(`[worker] deploy ${deploymentId}:`, error);
       }
-      sink.info(`Deploy fallido: ${message}`);
+      sink.info(tr(`Deploy fallido: ${message}`, `Deploy failed: ${message}`));
       outcome = { status: 'failed', error: message, imageTag };
     }
   } finally {
@@ -273,10 +293,13 @@ async function assertWebhookStillAllowed(
     .select({ autoDeploy: project.autoDeploy })
     .from(project)
     .where(eq(project.id, projectId));
-  if (!proj) throw new BuildError('El proyecto ya no existe');
+  if (!proj) throw new BuildError(tr('El proyecto ya no existe', 'The project no longer exists'));
   if (!proj.autoDeploy) {
     throw new DiscardedError(
-      'Push descartado: el deploy automático está desactivado (por ejemplo, tras un rollback)',
+      tr(
+        'Push descartado: el deploy automático está desactivado (por ejemplo, tras un rollback)',
+        'Push discarded: automatic deploy is disabled (for example, after a rollback)',
+      ),
     );
   }
   const others = await deps.db
@@ -291,7 +314,10 @@ async function assertWebhookStillAllowed(
     );
   if (others.length > 0 && !others.some((row) => row.status === 'running')) {
     throw new DiscardedError(
-      'Push descartado: el proyecto está parado (se respeta la parada manual)',
+      tr(
+        'Push descartado: el proyecto está parado (se respeta la parada manual)',
+        'Push discarded: the project is stopped (the manual stop is respected)',
+      ),
     );
   }
 }
@@ -309,14 +335,23 @@ async function prepareRollback(
   sink: LogSink,
 ): Promise<Built> {
   const [proj] = await deps.db.select().from(project).where(eq(project.id, claimed.projectId));
-  if (!proj) throw new BuildError('El proyecto ya no existe');
-  if (!claimed.imageTag) throw new BuildError('La versión de origen no tiene imagen');
+  if (!proj) throw new BuildError(tr('El proyecto ya no existe', 'The project no longer exists'));
+  if (!claimed.imageTag)
+    throw new BuildError(
+      tr('La versión de origen no tiene imagen', 'The source version has no image'),
+    );
   if (claimed.trigger === 'rollback') await warnReleasesSince(deps, claimed, sink);
   const source = claimed.sourceDeploymentId?.slice(0, 8);
   sink.info(
     claimed.trigger === 'env'
-      ? `Aplicando las variables actuales a la versión ${source}: misma imagen ${claimed.imageTag} (sin clonar ni construir)`
-      : `Rollback a la versión ${source}: imagen ${claimed.imageTag} (sin clonar ni construir)`,
+      ? tr(
+          `Aplicando las variables actuales a la versión ${source}: misma imagen ${claimed.imageTag} (sin clonar ni construir)`,
+          `Applying the current variables to version ${source}: same image ${claimed.imageTag} (no clone or build)`,
+        )
+      : tr(
+          `Rollback a la versión ${source}: imagen ${claimed.imageTag} (sin clonar ni construir)`,
+          `Rollback to version ${source}: image ${claimed.imageTag} (no clone or build)`,
+        ),
   );
   const image = await deps.docker
     .getImage(claimed.imageTag)
@@ -324,11 +359,19 @@ async function prepareRollback(
     .catch(() => null);
   if (!image) {
     throw new BuildError(
-      `La imagen ${claimed.imageTag} ya no existe en Docker: no se puede volver a esa versión`,
+      tr(
+        `La imagen ${claimed.imageTag} ya no existe en Docker: no se puede volver a esa versión`,
+        `Image ${claimed.imageTag} no longer exists in Docker: cannot go back to that version`,
+      ),
     );
   }
   if (image.Config.Labels?.['launchpad.project'] !== proj.id) {
-    throw new BuildError('La imagen no pertenece a este proyecto: rollback rechazado');
+    throw new BuildError(
+      tr(
+        'La imagen no pertenece a este proyecto: rollback rechazado',
+        'The image does not belong to this project: rollback rejected',
+      ),
+    );
   }
   await deps.db
     .update(deployment)
@@ -368,7 +411,10 @@ async function warnReleasesSince(
     );
   if (later.length > 0) {
     sink.info(
-      `AVISO: después de esta versión se ejecutaron ${later.length} release(s) (por ejemplo, migraciones). El rollback no las deshace: la BD puede tener un esquema más nuevo que esta versión.`,
+      tr(
+        `AVISO: después de esta versión se ejecutaron ${later.length} release(s) (por ejemplo, migraciones). El rollback no las deshace: la BD puede tener un esquema más nuevo que esta versión.`,
+        `WARNING: after this version, ${later.length} release(s) were run (for example, migrations). The rollback does not undo them: the database may have a newer schema than this version.`,
+      ),
     );
   }
 }
@@ -391,10 +437,13 @@ async function runSteps(
   const { db } = deps;
   const clone = deps.clone ?? cloneRepo;
   const build = deps.build ?? buildImage;
-  const timeoutMessage = `Tiempo máximo del deploy superado (${Math.round(deps.timeoutMs / 1000)} s)`;
+  const timeoutMessage = tr(
+    `Tiempo máximo del deploy superado (${Math.round(deps.timeoutMs / 1000)} s)`,
+    `Deploy time limit exceeded (${Math.round(deps.timeoutMs / 1000)} s)`,
+  );
 
   const [proj] = await db.select().from(project).where(eq(project.id, claimed.projectId));
-  if (!proj) throw new BuildError('El proyecto ya no existe');
+  if (!proj) throw new BuildError(tr('El proyecto ya no existe', 'The project no longer exists'));
   const { repoUrl, branch } = validateSource(proj);
   const token = repoToken(deps, proj);
   if (token) {
@@ -409,14 +458,25 @@ async function runSteps(
   }
 
   const repoDir = join(workDir, 'repo');
-  sink.info(`Clonando ${repoUrl} (rama ${branch})${token ? ' con el token del repo privado' : ''}`);
+  sink.info(
+    tr(
+      `Clonando ${repoUrl} (rama ${branch})${token ? tr(' con el token del repo privado', ' with the private repo token') : ''}`,
+      `Cloning ${repoUrl} (branch ${branch})${token ? tr(' con el token del repo privado', ' with the private repo token') : ''}`,
+    ),
+  );
   const cloned = await clone(repoUrl, branch, repoDir, (line) => sink.line(line), signal, token);
   if (cloned.aborted) throw new BuildError(timeoutMessage);
   if (cloned.code !== 0) {
     throw new BuildError(
       token
-        ? `No se pudo clonar el repositorio privado. ¿Existe la rama "${branch}" y el token tiene acceso (Contents: Read-only) y no ha caducado?`
-        : `No se pudo clonar el repositorio. ¿Existe, es público y tiene la rama "${branch}"? Si es privado, configura un token.`,
+        ? tr(
+            `No se pudo clonar el repositorio privado. ¿Existe la rama "${branch}" y el token tiene acceso (Contents: Read-only) y no ha caducado?`,
+            `Could not clone the private repository. Does branch "${branch}" exist, and does the token have access (Contents: Read-only) and not expired?`,
+          )
+        : tr(
+            `No se pudo clonar el repositorio. ¿Existe, es público y tiene la rama "${branch}"? Si es privado, configura un token.`,
+            `Could not clone the repository. Does it exist, is it public and does it have branch "${branch}"? If it is private, set up a token.`,
+          ),
     );
   }
 
@@ -439,7 +499,7 @@ async function runSteps(
   await db.update(project).set({ type: detection.type }).where(eq(project.id, proj.id));
   // También en el deploy: un rollback a esta versión necesitará el tipo con el que se construyó.
   await db.update(deployment).set({ type: detection.type }).where(eq(deployment.id, claimed.id));
-  sink.info(`Tipo detectado: ${detection.type}`);
+  sink.info(tr(`Tipo detectado: ${detection.type}`, `Detected type: ${detection.type}`));
 
   const buildVars: SecretValue[] = projectEnv.build;
   explainBuildVars(sink, detection, buildVars);
@@ -470,12 +530,12 @@ async function runSteps(
     const ownIgnore = join(repoDir, '.dockerignore');
     const rules = (await isRegularFile(ownIgnore)) ? await readFile(ownIgnore, 'utf8') : null;
     await writeFile(`${dockerfile}.dockerignore`, dockerignoreFor(rules));
-    sink.info('Dockerfile generado por Launchpad:');
+    sink.info(tr('Dockerfile generado por Launchpad:', 'Dockerfile generated by Launchpad:'));
     for (const line of content.trimEnd().split('\n')) sink.line(`    ${line}`);
   }
 
   const imageTag = imageTagFor(proj.id, claimed.id);
-  sink.info(`Construyendo la imagen ${imageTag}`);
+  sink.info(tr(`Construyendo la imagen ${imageTag}`, `Building image ${imageTag}`));
   const built = await build({
     contextDir: repoDir,
     dockerfile,
@@ -487,13 +547,24 @@ async function runSteps(
     signal,
   });
   if (built.aborted) throw new BuildError(timeoutMessage);
-  if (built.code !== 0) throw new BuildError(`El build de la imagen falló (código ${built.code})`);
+  if (built.code !== 0)
+    throw new BuildError(
+      tr(
+        `El build de la imagen falló (código ${built.code})`,
+        `The image build failed (code ${built.code})`,
+      ),
+    );
 
   // Comprobación final: la imagen existe en el Docker local.
   try {
     await deps.docker.getImage(imageTag).inspect();
   } catch {
-    throw new BuildError('El build terminó pero la imagen no aparece en Docker');
+    throw new BuildError(
+      tr(
+        'El build terminó pero la imagen no aparece en Docker',
+        'The build finished but the image does not show up in Docker',
+      ),
+    );
   }
 
   // Fase 9: release command. Con release target, su imagen se construye del MISMO commit y contexto, con la
@@ -503,16 +574,32 @@ async function runSteps(
     let command: string[] | null = null;
     if (proj.releaseCommand) {
       const parsed = releaseCommandSchema.safeParse(proj.releaseCommand);
-      if (!parsed.success) throw new BuildError('Release command inválido: se rechaza el deploy');
+      if (!parsed.success)
+        throw new BuildError(
+          tr(
+            'Release command inválido: se rechaza el deploy',
+            'Invalid release command: deploy rejected',
+          ),
+        );
       command = parsed.data;
     }
     const timeout = releaseTimeoutSchema.safeParse(proj.releaseTimeoutSeconds);
     if (!timeout.success)
-      throw new BuildError('Timeout del release inválido: se rechaza el deploy');
+      throw new BuildError(
+        tr(
+          'Timeout del release inválido: se rechaza el deploy',
+          'Invalid release timeout: deploy rejected',
+        ),
+      );
     let releaseImage = imageTag;
     if (releaseTarget) {
       releaseImage = releaseImageTagFor(proj.id, claimed.id);
-      sink.info(`Construyendo la imagen de release ${releaseImage} (etapa ${releaseTarget})`);
+      sink.info(
+        tr(
+          `Construyendo la imagen de release ${releaseImage} (etapa ${releaseTarget})`,
+          `Building release image ${releaseImage} (stage ${releaseTarget})`,
+        ),
+      );
       const builtRelease = await build({
         contextDir: repoDir,
         dockerfile,
@@ -530,7 +617,10 @@ async function runSteps(
       if (builtRelease.aborted) throw new BuildError(timeoutMessage);
       if (builtRelease.code !== 0) {
         throw new BuildError(
-          `El build de la imagen de release falló (código ${builtRelease.code})`,
+          tr(
+            `El build de la imagen de release falló (código ${builtRelease.code})`,
+            `The release image build failed (code ${builtRelease.code})`,
+          ),
         );
       }
     }
@@ -566,22 +656,41 @@ export async function resolveTargets(
     }
     if (type !== 'dockerfile') {
       throw new BuildError(
-        `El ${label} solo se puede usar con un Dockerfile propio (este proyecto usa una plantilla de Launchpad)`,
+        tr(
+          `El ${label} solo se puede usar con un Dockerfile propio (este proyecto usa una plantilla de Launchpad)`,
+          `The ${label} can only be used with your own Dockerfile (this project uses a Launchpad template)`,
+        ),
       );
     }
     const parsed = stageNameSchema.safeParse(value);
-    if (!parsed.success) throw new BuildError(`El ${label} es inválido: se rechaza el build`);
+    if (!parsed.success)
+      throw new BuildError(
+        tr(
+          `El ${label} es inválido: se rechaza el build`,
+          `The ${label} is invalid: build rejected`,
+        ),
+      );
     stages ??= parseDockerfileStages(await readFile(dockerfile, 'utf8'));
     if (!hasStage(stages, parsed.data)) {
       throw new BuildError(
-        `El Dockerfile no tiene la etapa "${parsed.data}" (etapas con nombre: ${stages.join(', ') || 'ninguna'})`,
+        tr(
+          `El Dockerfile no tiene la etapa "${parsed.data}" (etapas con nombre: ${stages.join(', ') || 'ninguna'})`,
+          `The Dockerfile has no stage "${parsed.data}" (named stages: ${stages.join(', ') || 'ninguna'})`,
+        ),
       );
     }
     resolved.push(parsed.data);
   }
   const [buildTarget = null, releaseTarget = null] = resolved;
-  if (buildTarget) sink.info(`Etapa del Dockerfile: ${buildTarget}`);
-  if (releaseTarget) sink.info(`Etapa de la imagen de release: ${releaseTarget}`);
+  if (buildTarget)
+    sink.info(tr(`Etapa del Dockerfile: ${buildTarget}`, `Dockerfile stage: ${buildTarget}`));
+  if (releaseTarget)
+    sink.info(
+      tr(
+        `Etapa de la imagen de release: ${releaseTarget}`,
+        `Release image stage: ${releaseTarget}`,
+      ),
+    );
   return { buildTarget, releaseTarget };
 }
 
@@ -595,13 +704,24 @@ function explainBuildVars(
   const names = buildVars.map((v) => v.name).join(', ');
   if (detection.type === 'dockerfile') {
     sink.info(
-      `Variables de build: ${names}. Tu Dockerfile solo recibe las que declare con ARG <NOMBRE>.`,
+      tr(
+        `Variables de build: ${names}. Tu Dockerfile solo recibe las que declare con ARG <NOMBRE>.`,
+        `Build variables: ${names}. Your Dockerfile only receives the ones it declares with ARG <NAME>.`,
+      ),
     );
   } else if (detection.type === 'node' && detection.hasBuild) {
-    sink.info(`Variables de build: ${names} (disponibles durante \`run build\`)`);
+    sink.info(
+      tr(
+        `Variables de build: ${names} (disponibles durante \`run build\`)`,
+        `Build variables: ${names} (available during \`run build\`)`,
+      ),
+    );
   } else {
     sink.info(
-      `AVISO: el proyecto tiene variables de build (${names}), pero no tiene paso de build: no se usan`,
+      tr(
+        `AVISO: el proyecto tiene variables de build (${names}), pero no tiene paso de build: no se usan`,
+        `WARNING: the project has build variables (${names}), but no build step: they are not used`,
+      ),
     );
   }
 }
@@ -613,7 +733,10 @@ function repoToken(deps: PipelineDeps, proj: ProjectRow): string | null {
   if (!proj.repoTokenEnc) return null;
   if (!deps.keys) {
     throw new BuildError(
-      'El proyecto tiene token de repo privado, pero el worker no tiene MASTER_KEY',
+      tr(
+        'El proyecto tiene token de repo privado, pero el worker no tiene MASTER_KEY',
+        'The project has a private repo token, but the worker has no MASTER_KEY',
+      ),
     );
   }
   let token: string;
@@ -621,12 +744,18 @@ function repoToken(deps: PipelineDeps, proj: ProjectRow): string | null {
     token = decrypt(deps.keys, proj.repoTokenEnc, repoTokenAad(proj.id));
   } catch {
     throw new BuildError(
-      'No se pudo descifrar el token del repo privado (¿MASTER_KEY distinta o dato manipulado?)',
+      tr(
+        'No se pudo descifrar el token del repo privado (¿MASTER_KEY distinta o dato manipulado?)',
+        'Could not decrypt the private repo token (different MASTER_KEY or tampered data?)',
+      ),
     );
   }
   if (!GITHUB_TOKEN_REGEX.test(token)) {
     throw new BuildError(
-      'El token del repo privado no tiene un formato válido: se rechaza el build',
+      tr(
+        'El token del repo privado no tiene un formato válido: se rechaza el build',
+        'The private repo token does not have a valid format: build rejected',
+      ),
     );
   }
   return token;

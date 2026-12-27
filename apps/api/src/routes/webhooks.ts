@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { and, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { deployment, project, webhookDelivery } from '@launchpad/db';
@@ -61,7 +62,10 @@ const tooManyInFlight = () =>
   new HttpError(
     503,
     'TOO_MANY_DELIVERIES',
-    'Demasiadas entregas a la vez. Reintenta en un momento.',
+    tr(
+      'Demasiadas entregas a la vez. Reintenta en un momento.',
+      'Too many deliveries at once. Try again in a moment.',
+    ),
   );
 
 function header(request: FastifyRequest, name: string): string | undefined {
@@ -117,7 +121,14 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
       },
     };
     const timer = setTimeout(
-      () => delivery.cut(new HttpError(408, 'BODY_TIMEOUT', 'El cuerpo no ha llegado a tiempo')),
+      () =>
+        delivery.cut(
+          new HttpError(
+            408,
+            'BODY_TIMEOUT',
+            tr('El cuerpo no ha llegado a tiempo', 'The request body did not arrive in time'),
+          ),
+        ),
       bodyTimeoutMs,
     );
     inFlight.add(delivery);
@@ -131,11 +142,14 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
   function reject(request: FastifyRequest, reply: FastifyReply) {
     const limited = invalidIpLimiter.hit(request.ip);
     if (limited) {
-      return reply
-        .status(429)
-        .send({ error: 'RATE_LIMITED', message: 'Demasiadas peticiones no válidas' });
+      return reply.status(429).send({
+        error: 'RATE_LIMITED',
+        message: tr('Demasiadas peticiones no válidas', 'Too many invalid requests'),
+      });
     }
-    return reply.status(401).send({ error: 'UNAUTHORIZED', message: 'Firma no válida' });
+    return reply
+      .status(401)
+      .send({ error: 'UNAUTHORIZED', message: tr('Firma no válida', 'Invalid signature') });
   }
 
   app.post<{ Params: Params }>(
@@ -158,7 +172,13 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
           secret = decrypt(keyringFromEnv(env)!, proj.webhookSecretEnc, webhookSecretAad(proj.id));
           hasSecret = true;
         } catch {
-          request.log.warn({ projectId: proj.id }, 'no se pudo descifrar el secreto del webhook');
+          request.log.warn(
+            { projectId: proj.id },
+            tr(
+              'no se pudo descifrar el secreto del webhook',
+              'could not decrypt the webhook secret',
+            ),
+          );
         }
       } else if (env.MASTER_KEY && dummyEncrypted) {
         decrypt(keyringFromEnv(env)!, dummyEncrypted, webhookSecretAad(DUMMY_PROJECT_ID));
@@ -172,15 +192,22 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
 
       // ── Firma válida: límite del proyecto ──────────────────────────────────────
       if (projectLimiter.hit(proj.id)) {
-        return reply
-          .status(429)
-          .send({ error: 'RATE_LIMITED', message: 'Demasiadas entregas para este proyecto' });
+        return reply.status(429).send({
+          error: 'RATE_LIMITED',
+          message: tr(
+            'Demasiadas entregas para este proyecto',
+            'Too many deliveries for this project',
+          ),
+        });
       }
       const contentType = header(request, 'content-type') ?? '';
       if (!contentType.startsWith('application/json')) {
         return reply.status(415).send({
           error: 'UNSUPPORTED_MEDIA_TYPE',
-          message: 'Configura el webhook con "Content type: application/json"',
+          message: tr(
+            'Configura el webhook con "Content type: application/json"',
+            'Set up the webhook with "Content type: application/json"',
+          ),
         });
       }
 
@@ -188,9 +215,10 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
       const deliveryId = header(request, 'x-github-delivery') ?? '';
       const event = (header(request, 'x-github-event') ?? '').slice(0, 64);
       if (!DELIVERY_ID_REGEX.test(deliveryId) || !event) {
-        return reply
-          .status(400)
-          .send({ error: 'BAD_REQUEST', message: 'Faltan las cabeceras de GitHub' });
+        return reply.status(400).send({
+          error: 'BAD_REQUEST',
+          message: tr('Faltan las cabeceras de GitHub', 'GitHub headers are missing'),
+        });
       }
       // Una entrega repetida se descarta, salvo que la anterior no llegara a procesarse: la cola no respondió
       // (503) o la API murió a medias (lleva más de un minuto en `processing`). GitHub la reenvía con el mismo
@@ -271,12 +299,18 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (app, opt
         try {
           await app.deployQueue.enqueue(created);
         } catch (error) {
-          request.log.error(error, 'no se pudo encolar el deploy del webhook');
+          request.log.error(
+            error,
+            tr('no se pudo encolar el deploy del webhook', 'could not enqueue the webhook deploy'),
+          );
           await app.db
             .update(deployment)
             .set({
               status: 'failed',
-              error: 'No se pudo encolar el build (cola no disponible)',
+              error: tr(
+                'No se pudo encolar el build (cola no disponible)',
+                'Could not enqueue the build (queue not available)',
+              ),
               finishedAt: new Date(),
             })
             .where(eq(deployment.id, created));

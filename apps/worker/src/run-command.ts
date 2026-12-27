@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { execFile, spawn } from 'node:child_process';
 
 // Ejecuta un programa externo (git, docker) de forma segura y emite su salida línea a línea.
@@ -118,7 +119,12 @@ export function runCommand(
 
     child.on('error', (error) => {
       // Por ejemplo, ENOENT: el programa no está instalado.
-      options.onLine(`No se pudo ejecutar ${command}: ${error.message}`);
+      options.onLine(
+        tr(
+          `No se pudo ejecutar ${command}: ${error.message}`,
+          `Could not run ${command}: ${error.message}`,
+        ),
+      );
     });
     child.on('close', (code) => {
       options.signal?.removeEventListener('abort', onAbort);

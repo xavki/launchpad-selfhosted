@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { LogOut, Rocket } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
@@ -6,14 +7,15 @@ import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { ErrorText } from '@/components/error-text';
 import { StaleNotice } from '@/components/stale-notice';
+import { LanguageToggle } from '@/components/language-toggle';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { api } from '@/lib/api';
 
 const LINKS = [
-  { to: '/', label: 'Proyectos' },
-  { to: '/server', label: 'Servidor' },
-  { to: '/external-routes', label: 'Rutas externas' },
-  { to: '/alerts', label: 'Alertas' },
+  { to: '/', label: tr('Proyectos', 'Projects') },
+  { to: '/server', label: tr('Servidor', 'Server') },
+  { to: '/external-routes', label: tr('Rutas externas', 'External routes') },
+  { to: '/alerts', label: tr('Alertas', 'Alerts') },
 ];
 
 // Cabecera y pie comunes a todas las páginas con sesión; cada ruta se pinta en <Outlet />.
@@ -43,7 +45,7 @@ export function AppLayout({ session, onLogout }: { session: SessionInfo; onLogou
             <Rocket className="size-5" /> Launchpad
           </Link>
           <nav
-            aria-label="Principal"
+            aria-label={tr('Principal', 'Main')}
             className="order-last -mx-2 flex w-full flex-wrap gap-1 sm:order-none sm:mx-0 sm:ml-auto sm:w-auto"
           >
             {LINKS.map(({ to, label }) => (
@@ -58,20 +60,21 @@ export function AppLayout({ session, onLogout }: { session: SessionInfo; onLogou
             <span className="text-muted-foreground mr-2 hidden text-sm sm:inline">
               {session.username}
             </span>
+            <LanguageToggle />
             <ThemeToggle />
             <Button
               variant="ghost"
               size="icon"
               onClick={() => logout.mutate()}
               disabled={logout.isPending}
-              aria-label="Cerrar sesión"
+              aria-label={tr('Cerrar sesión', 'Sign out')}
             >
               <LogOut />
             </Button>
           </div>
         </div>
         <ErrorText error={logout.error} className="mx-auto max-w-5xl px-4 pb-2">
-          No se pudo cerrar la sesión:{' '}
+          {tr('No se pudo cerrar la sesión:', 'Could not sign out:')}{' '}
         </ErrorText>
         <StaleNotice />
       </header>

@@ -1,3 +1,4 @@
+import { tr } from '@launchpad/shared';
 import { PassThrough } from 'node:stream';
 import type Docker from 'dockerode';
 import type { Redis } from 'ioredis';
@@ -116,7 +117,10 @@ export class DbLogManager {
     } catch {
       await this.write(
         key,
-        '[No se pueden mostrar los logs: no se pudo descifrar la contraseña de la base de datos]',
+        tr(
+          '[No se pueden mostrar los logs: no se pudo descifrar la contraseña de la base de datos]',
+          '[Logs cannot be shown: the database password could not be decrypted]',
+        ),
       );
       return;
     }
