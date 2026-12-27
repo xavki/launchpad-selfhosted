@@ -109,7 +109,7 @@
                       "text/html; charset=utf-8"
                     ]
                   },
-                  "body": "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>No encontrado</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem\"><h1>No encontrado</h1><p>No hay ninguna aplicación publicada en esta dirección.</p></body></html>"
+                  "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Not found</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem\"><h1>Not found</h1><p>There is no application published at this address.</p></body></html>"
                 }
               ]
             }

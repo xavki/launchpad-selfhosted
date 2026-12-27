@@ -1,37 +1,37 @@
-# Actualizar Launchpad
+# Updating Launchpad
 
-Tus apps siguen en marcha mientras se actualiza, pero hay un corte breve. Al sustituir Caddy, que recibe todas las visitas,
-las apps responden 404 hasta que el worker le devuelve sus rutas: lo hace al arrancar y lo repite cada medio minuto. Hazlo
-sin despliegues ni copias en curso.
+Your apps keep running while you update, but there is a brief interruption. When Caddy, which receives every visit, is
+replaced, apps answer 404 until the worker gives it its routes back: it does so on startup and repeats it every half
+minute. Do it with no deploys or backups in progress.
 
-Antes de empezar, lee en el [CHANGELOG](../CHANGELOG.md) qué cambia y si la versión pide algún paso más.
+Before you start, read in the [CHANGELOG](../CHANGELOG.md) what changes and whether the version needs any extra step.
 
-## 1. Qué versión tienes y cuál hay
+## 1. Which version you have and which one is available
 
 ```bash
 cd /opt/launchpad
 alias lp='docker compose -f docker-compose.prod.yml'
-git describe --tags --always                # la tuya, p. ej. v1.0.0
-git fetch --tags && git tag --sort=-v:refname | head -5    # las últimas publicadas
+git describe --tags --always                # yours, e.g. v1.0.0
+git fetch --tags && git tag --sort=-v:refname | head -5    # the latest published ones
 ```
 
-## 2. Guardar lo que hay
+## 2. Save what you have
 
-Si no tienes una [copia externa](backups.md#copia-externa) reciente, hazla ahora. Además, esto prepara la vuelta atrás:
+If you don't have a recent [external copy](backups.md#external-copy), make one now. This also prepares the way back:
 
 ```bash
-install -d -m 700 ~/copias-launchpad
-lp exec -T postgres pg_dump -U launchpad -Fc launchpad > ~/copias-launchpad/antes-de-actualizar.dump
-git rev-parse HEAD > ~/copias-launchpad/version-anterior
-for s in caddy api worker web; do docker tag launchpad-$s:prod launchpad-$s:anterior; done
-ls -l ~/copias-launchpad
+install -d -m 700 ~/launchpad-backups
+lp exec -T postgres pg_dump -U launchpad -Fc launchpad > ~/launchpad-backups/before-update.dump
+git rev-parse HEAD > ~/launchpad-backups/previous-version
+for s in caddy api worker web; do docker tag launchpad-$s:prod launchpad-$s:previous; done
+ls -l ~/launchpad-backups
 ```
 
-Deberías ver `antes-de-actualizar.dump` y `version-anterior`, ninguno vacío.
+You should see `before-update.dump` and `previous-version`, neither of them empty.
 
-## 3. Actualizar
+## 3. Update
 
-Cambia `v1.0.0` por la versión a la que vas:
+Change `v1.0.0` to the version you are moving to:
 
 ```bash
 git checkout v1.0.0 &&
@@ -39,25 +39,26 @@ git checkout v1.0.0 &&
   lp pull postgres redis && lp build --pull &&
   lp stop -t 120 worker &&
   lp run --rm api node db/dist/migrate.mjs &&
-  lp up -d --wait && echo HECHO
+  lp up -d --wait && echo DONE
 ```
 
-- **Si al final no pone `HECHO`, algo ha fallado** y lo que venía después no se ha ejecutado. Haz el [paso 5](#5-volver-a-la-versión-anterior)
-  antes de volver a intentarlo. Hasta `lp stop`, tus apps y el panel siguen como estaban.
-- `lp stop -t 120` espera hasta dos minutos al despliegue o la copia que haya en curso.
-- El firewall se repite porque una versión puede traer reglas nuevas. Hacerlo de más no estropea nada. Con un puerto
-  distinto del 443: `sudo LP_PORT=8443 sh infra/host/launchpad-iptables.sh add`.
-- `lp pull` y `--pull` traen también los parches de Postgres, Redis y las imágenes base.
-- Con poca memoria, construye de una en una: `for s in caddy api worker web; do lp build --pull "$s"; done`.
+- **If it does not print `DONE` at the end, something failed** and what came after was not run. Do
+  [step 5](#5-go-back-to-the-previous-version) before trying again. Until `lp stop`, your apps and the dashboard are
+  as they were.
+- `lp stop -t 120` waits up to two minutes for the deploy or backup in progress.
+- The firewall step is repeated because a version may bring new rules. Running it again does no harm. With a port other
+  than 443: `sudo LP_PORT=8443 sh infra/host/launchpad-iptables.sh add`.
+- `lp pull` and `--pull` also bring the patches for Postgres, Redis and the base images.
+- With little memory, build one at a time: `for s in caddy api worker web; do lp build --pull "$s"; done`.
 
-Si instalaste el [servicio del firewall](install.md#6-firewall), actualiza también su copia del script. Si no, al reiniciar
-el servidor volverían las reglas antiguas:
+If you installed the [firewall service](install.md#6-firewall), update its copy of the script too. Otherwise, the old
+rules would come back when the server restarts:
 
 ```bash
 sudo install -m 750 -o root -g root infra/host/launchpad-iptables.sh /usr/local/sbin/launchpad-iptables.sh
 ```
 
-## 4. Comprobar
+## 4. Check
 
 ```bash
 git describe --tags
@@ -65,60 +66,61 @@ lp ps
 sudo sh infra/host/isolation-check.sh
 ```
 
-Deberías ver la versión nueva, los seis contenedores en marcha (`healthy`, salvo el `worker`) y `0 fallos` al final de la
-última orden. Entra en el panel y abre una de tus apps.
+You should see the new version, all six containers running (`healthy`, except the `worker`) and zero failures at the end
+of the last command. Sign in to the dashboard and open one of your apps.
 
-¿Algo no va? `lp logs --tail 50 api worker caddy`, la [solución de problemas](troubleshooting.md) y, si hace falta, el paso
-siguiente.
+Something wrong? `lp logs --tail 50 api worker caddy`, [troubleshooting](troubleshooting.md) and, if needed, the next
+step.
 
-Cada actualización deja imágenes antiguas sin nombre. Se quitan con `docker image prune`. **No añadas `-a`**: borraría
-también las versiones anteriores de tus apps, a las que puedes volver desde el panel.
+Each update leaves old unnamed images behind. Remove them with `docker image prune`. **Don't add `-a`**: it would also
+delete your apps' previous versions, which you can go back to from the dashboard.
 
-## 5. Volver a la versión anterior
+## 5. Go back to the previous version
 
-Usa las imágenes que guardaste en el paso 2, así que no hay que construir nada:
+It uses the images you saved in step 2, so there is nothing to build:
 
 ```bash
 cd /opt/launchpad
 alias lp='docker compose -f docker-compose.prod.yml'
-docker image inspect launchpad-{caddy,api,worker,web}:anterior > /dev/null &&
-  git checkout "$(cat ~/copias-launchpad/version-anterior)" &&
-  for s in caddy api worker web; do docker tag launchpad-$s:anterior launchpad-$s:prod; done &&
-  lp stop worker && lp up -d --no-build --wait && echo HECHO
+docker image inspect launchpad-{caddy,api,worker,web}:previous > /dev/null &&
+  git checkout "$(cat ~/launchpad-backups/previous-version)" &&
+  for s in caddy api worker web; do docker tag launchpad-$s:previous launchpad-$s:prod; done &&
+  lp stop worker && lp up -d --no-build --wait && echo DONE
 ```
 
-El worker se queda parado hasta el final, y no arranca solo ni reiniciando el servidor: si no pone `HECHO`, repítelo.
+The worker stays stopped until the end, and does not start on its own even if the server restarts: if it does not print
+`DONE`, run it again.
 
-**¿Y la base de datos?** Lo normal es que no haya que tocarla. La migración de la 1.0.0 solo añade dos columnas que las
-versiones anteriores ignoran. Si una versión futura obliga a restaurarla, lo dirá su CHANGELOG; entonces, después de la
-orden anterior:
+**And the database?** Normally there is nothing to do. The 1.0.0 migration only adds two columns that earlier versions
+ignore. If a future version requires restoring it, its CHANGELOG will say so; then, after the command above:
 
 ```bash
 lp stop api worker
 lp exec -T postgres pg_restore -U launchpad -d launchpad --clean --if-exists \
-  < ~/copias-launchpad/antes-de-actualizar.dump
+  < ~/launchpad-backups/before-update.dump
 lp up -d --no-build
 ```
 
-Se pierde lo que haya cambiado en Launchpad desde la copia: proyectos nuevos, variables, historial. Los datos de tus apps no
-están ahí y no se tocan.
+Whatever changed in Launchpad since the backup is lost: new projects, variables, history. Your apps' data is not in
+there and is not touched.
 
-## Al pasar a la 1.0.0 desde una versión anterior
+## Moving to 1.0.0 from an earlier version
 
-- **Firewall.** Hay una regla nueva que cierra a los builds los metadatos de la nube. La añade el paso 3.
-- **`.env`.** El que tienes sigue valiendo. Muchas líneas ya sobran, porque se deducen del dominio y de la contraseña de
-  Postgres ([cuáles](configuration.md#las-que-se-deducen-solas)). Puedes dejarlas: si están, mandan. Si las quitas, espera a
-  comprobar que todo va bien, porque la versión anterior las necesita para arrancar.
-- **Importar una base de datos** solo admite ya el formato de `pg_dump -Fc`, no ficheros `.sql`
-  ([cómo convertir uno](usage.md#importar-una-base-de-datos)).
-- **Webs estáticas.** Si el repo tiene un `.dockerignore`, despliégala otra vez. La versión en marcha puede estar publicando
-  también la carpeta `.git`, con todo su historial.
+- **Firewall.** There is a new rule that blocks builds from reaching cloud metadata. Step 3 adds it.
+- **`.env`.** Yours is still valid. Many lines are now unnecessary, because they are derived from the domain and the
+  Postgres password ([which ones](configuration.md#derived-automatically)). You can leave them: if present, they win. If
+  you remove them, wait until you have checked that everything works, because the previous version needs them to start.
+- **Importing a database** now only accepts the `pg_dump -Fc` format, not `.sql` files
+  ([how to convert one](usage.md#import-a-database)).
+- **Static sites.** If the repo has a `.dockerignore`, deploy it again. The running version may also be publishing the
+  `.git` folder, with its whole history.
 
-## Qué no se actualiza solo
+## What does not update itself
 
-- **Docker y el sistema.** Son tuyos. Después de actualizar Docker, comprueba las reglas:
+- **Docker and the system.** They are yours. After updating Docker, check the rules:
   `sudo sh infra/host/launchpad-iptables.sh status`.
-- **La versión mayor de Postgres.** No cambies `postgres:17-alpine` en el compose: un Postgres 18 no abre los datos de un 17.
-- **Las bases de datos de tus apps.** Si la versión nueva de Launchpad trae un PostgreSQL 17 más reciente, en cada una
-  aparece el botón **Actualizar**. Hace una copia antes.
-- **Las apps.** Para que cojan las imágenes base al día, despliégalas de nuevo.
+- **The Postgres major version.** Don't change `postgres:17-alpine` in the compose file: a Postgres 18 cannot open data
+  from a 17.
+- **Your apps' databases.** If the new Launchpad version brings a newer PostgreSQL 17, an **Upgrade** button appears on
+  each one. It makes a backup first.
+- **Apps.** For them to pick up up-to-date base images, deploy them again.

@@ -117,10 +117,17 @@ async function main() {
         // Al cambiar la contraseña invalidamos todas las sesiones abiertas.
         await tx.delete(session).where(eq(session.adminUserId, existing.id));
       });
-      console.log(`Contraseña de "${username}" actualizada y sesiones cerradas.`);
+      console.log(
+        tr(
+          `Contraseña de "${username}" actualizada y sesiones cerradas.`,
+          `Password of "${username}" updated and sessions closed.`,
+        ),
+      );
     } else {
       await db.insert(adminUser).values({ username, passwordHash });
-      console.log(`Administrador "${username}" creado.`);
+      console.log(
+        tr(`Administrador "${username}" creado.`, `Administrator "${username}" created.`),
+      );
     }
   } finally {
     await close();

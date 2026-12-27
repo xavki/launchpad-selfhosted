@@ -19,7 +19,7 @@ set -eu
 
 LP_PORT="${LP_PORT:-443}"
 LP_BLOCK_DNAT="${LP_BLOCK_DNAT:-0}"
-case "$LP_PORT" in '' | *[!0-9]*) echo "launchpad-iptables: LP_PORT inválido" >&2; exit 64 ;; esac
+case "$LP_PORT" in '' | *[!0-9]*) echo "launchpad-iptables: invalid LP_PORT" >&2; exit 64 ;; esac
 
 # Las apps no llegan a servicios del host (SSH, Docker...), ni por la red de su BD gestionada, ni a los
 # metadatos de la nube, ni a la red de control (Admin API de Caddy).
@@ -60,12 +60,12 @@ port_rule() {
   elif [ "$policy" = DROP ]; then
     iptables -A INPUT "$@"
   else
-    echo "launchpad-iptables: INPUT no rechaza nada (política $policy): no hace falta abrir el $LP_PORT"
+    echo "launchpad-iptables: INPUT rejects nothing (policy $policy): no need to open $LP_PORT"
   fi
 }
 
 add() {
-  iptables -L DOCKER-USER -n >/dev/null 2>&1 || { echo "launchpad-iptables: falta la cadena DOCKER-USER (¿arrancó Docker?)" >&2; exit 1; }
+  iptables -L DOCKER-USER -n >/dev/null 2>&1 || { echo "launchpad-iptables: the DOCKER-USER chain is missing (did Docker start?)" >&2; exit 1; }
   isolation_rules | while read -r chain rule; do
     # shellcheck disable=SC2086
     iptables -C "$chain" $rule 2>/dev/null || iptables -I "$chain" 1 $rule
@@ -89,5 +89,5 @@ case "${1:-add}" in
   add) add ;;
   remove) remove ;;
   status) status ;;
-  *) echo "uso: $0 [add|remove|status]" >&2; exit 64 ;;
+  *) echo "usage: $0 [add|remove|status]" >&2; exit 64 ;;
 esac

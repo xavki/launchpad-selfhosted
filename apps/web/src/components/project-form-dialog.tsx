@@ -55,7 +55,7 @@ const FIELDS: FieldDef<BasicField>[] = [
   {
     name: 'repoUrl',
     label: tr('Repositorio de GitHub', 'GitHub repository'),
-    placeholder: 'https://github.com/usuario/repo',
+    placeholder: tr('https://github.com/usuario/repo', 'https://github.com/user/repo'),
   },
   { name: 'branch', label: tr('Rama', 'Branch'), placeholder: 'main' },
   { name: 'subdomain', label: tr('Subdominio', 'Subdomain'), placeholder: 'mi-app' },

@@ -17,36 +17,36 @@ fail() { echo "lp-caddy: $1" >&2; exit 64; }
 
 case "${LP_TLS_MODE:-}" in
   local|staging|production) ;;
-  *) fail "LP_TLS_MODE debe ser local, staging o production" ;;
+  *) fail "LP_TLS_MODE must be local, staging or production" ;;
 esac
 
 # Los valores se insertan con sed: se validan antes para que no puedan romper el JSON ni el sed.
 valid_host() { printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'; }
 valid_hostport() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$'; }
 
-valid_host "${LP_BASE_DOMAIN:-}" || fail "LP_BASE_DOMAIN inválido"
-valid_hostport "${LP_ADMIN_LISTEN:-}" || fail "LP_ADMIN_LISTEN inválido (IP:puerto)"
+valid_host "${LP_BASE_DOMAIN:-}" || fail "invalid LP_BASE_DOMAIN"
+valid_hostport "${LP_ADMIN_LISTEN:-}" || fail "invalid LP_ADMIN_LISTEN (IP:port)"
 case "$LP_ADMIN_LISTEN" in
-  0.0.0.0:*|:*) fail "LP_ADMIN_LISTEN no puede escuchar en todas las interfaces" ;;
+  0.0.0.0:*|:*) fail "LP_ADMIN_LISTEN cannot listen on all interfaces" ;;
 esac
-valid_hostport "${LP_PANEL_API:-}" || fail "LP_PANEL_API inválido (host:puerto)"
-valid_hostport "${LP_PANEL_WEB:-}" || fail "LP_PANEL_WEB inválido (host:puerto)"
+valid_hostport "${LP_PANEL_API:-}" || fail "invalid LP_PANEL_API (host:port)"
+valid_hostport "${LP_PANEL_WEB:-}" || fail "invalid LP_PANEL_WEB (host:port)"
 
 LP_HTTPS_PORT="${LP_HTTPS_PORT:-443}"
 case "$LP_HTTPS_PORT" in
-  ''|*[!0-9]*) fail "LP_HTTPS_PORT debe ser un número de puerto" ;;
+  ''|*[!0-9]*) fail "LP_HTTPS_PORT must be a port number" ;;
 esac
-[ "$LP_HTTPS_PORT" -ge 1 ] && [ "$LP_HTTPS_PORT" -le 65535 ] || fail "LP_HTTPS_PORT debe estar entre 1 y 65535"
+[ "$LP_HTTPS_PORT" -ge 1 ] && [ "$LP_HTTPS_PORT" -le 65535 ] || fail "LP_HTTPS_PORT must be between 1 and 65535"
 
 if [ "$LP_TLS_MODE" != local ]; then
   printf '%s' "${LP_ACME_EMAIL:-}" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' \
-    || fail "LP_ACME_EMAIL inválido"
+    || fail "invalid LP_ACME_EMAIL"
   # Solo se comprueba que exista y tenga forma de token; su valor nunca se imprime.
   # Ojo: si el formato no le gusta, el módulo de Cloudflare INCLUYE EL TOKEN en su mensaje de error.
   # Por eso se valida aquí antes de arrancar Caddy (los tokens de Cloudflare son [A-Za-z0-9_-]).
-  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "falta CLOUDFLARE_API_TOKEN"
+  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN is missing"
   printf '%s' "$CLOUDFLARE_API_TOKEN" | grep -Eq '^[A-Za-z0-9_-]{35,80}$' \
-    || fail "CLOUDFLARE_API_TOKEN no tiene formato de token de Cloudflare (no se muestra su valor)"
+    || fail "CLOUDFLARE_API_TOKEN does not look like a Cloudflare token (its value is not shown)"
 fi
 
 out=/config/caddy/launchpad.json
@@ -59,6 +59,6 @@ sed \
   -e "s|__HTTPS_LISTEN__|:${LP_HTTPS_PORT}|g" \
   "/etc/caddy/templates/${LP_TLS_MODE}.json" > "$out"
 
-echo "lp-caddy: modo ${LP_TLS_MODE}, dominio ${LP_BASE_DOMAIN}, admin en ${LP_ADMIN_LISTEN}, https en :${LP_HTTPS_PORT}"
+echo "lp-caddy: mode ${LP_TLS_MODE}, domain ${LP_BASE_DOMAIN}, admin on ${LP_ADMIN_LISTEN}, https on :${LP_HTTPS_PORT}"
 if [ "${1:-}" = validate ]; then exec caddy validate --config "$out"; fi
 exec caddy run --config "$out"

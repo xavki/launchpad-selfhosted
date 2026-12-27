@@ -21,7 +21,7 @@ const PROXY_HEADERS = {
 };
 
 const html = (title, text) =>
-  `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${title}</title>` +
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>` +
   `<meta name="viewport" content="width=device-width,initial-scale=1"></head>` +
   `<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">` +
   `<h1>${title}</h1><p>${text}</p></body></html>`;
@@ -68,7 +68,7 @@ const fallbackRoute = {
       handler: 'static_response',
       status_code: 404,
       headers: { 'Content-Type': ['text/html; charset=utf-8'] },
-      body: html('No encontrado', 'No hay ninguna aplicación publicada en esta dirección.'),
+      body: html('Not found', 'There is no application published at this address.'),
     },
   ],
 };
@@ -166,7 +166,7 @@ for (const [mode, value] of Object.entries(TEMPLATES)) {
     // Si no existe, cuenta como desactualizada.
   }
   if (current !== content) {
-    console.error(`templates/${mode}.json no está al día`);
+    console.error(`templates/${mode}.json is out of date`);
     stale = true;
   }
 }
