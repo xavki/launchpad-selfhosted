@@ -1,119 +1,126 @@
-# Desarrollo
+# Development
 
-Cómo ejecutar Launchpad en tu ordenador para cambiarlo. Para usarlo, ve a [Instalar](install.md). Las normas para enviar un
-cambio están en [CONTRIBUTING.md](../CONTRIBUTING.md), y cómo está hecho por dentro, en [Arquitectura](architecture.md).
+How to run Launchpad on your computer to change it. To use it, go to [Installing](install.md). The rules for sending a
+change are in [CONTRIBUTING.md](../CONTRIBUTING.md), and how it is built inside, in [Architecture](architecture.md).
 
-## Entorno local
+## Local environment
 
-Hace falta Node 24, pnpm 10 (`corepack enable`), Git y Docker con Compose y Buildx. Sirve Docker Desktop. No puede haber en
-la misma máquina un Launchpad instalado: usan los mismos nombres de contenedor y de red.
+You need Node 24, pnpm 10 (`corepack enable`), Git and Docker with Compose and Buildx. Docker Desktop works. There cannot
+be an installed Launchpad on the same machine: they use the same container and network names.
 
 ```bash
 git clone https://github.com/xavki/launchpad-selfhosted.git
 cd launchpad-selfhosted
 pnpm install
 cp .env.example .env
-pnpm db:up          # Postgres, Redis y Caddy, solo en 127.0.0.1; la primera vez construye Caddy y tarda
+pnpm db:up          # Postgres, Redis and Caddy, on 127.0.0.1 only; the first time it builds Caddy and takes a while
 pnpm db:migrate
 pnpm --filter @launchpad/api admin:create
-pnpm dev            # API en :4000, panel en :5173 y worker, con recarga al guardar
+pnpm dev            # API on :4000, dashboard on :5173 and worker, reloading on save
 ```
 
-Abre `http://localhost:5173` y entra. Crea un proyecto y despliégalo: la app sale en `http://<subdominio>.localhost:8080`, con
-Chrome, Edge o Firefox.
+Open `http://localhost:5173` and sign in. Create a project and deploy it: the app is at `http://<subdomain>.localhost:8080`,
+with Chrome, Edge or Firefox.
 
-Para guardar variables, tokens o webhooks, y para crear bases de datos, pon una `MASTER_KEY` en el `.env`
-(`openssl rand -base64 32`) y reinicia `pnpm dev`.
+To save variables, tokens or webhooks, and to create databases, put a `MASTER_KEY` in `.env`
+(`openssl rand -base64 32`) and restart `pnpm dev`.
 
-| Orden            | Qué hace                                                                                                                     |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm lint`      | ESLint y comprobación del formato. `pnpm format` lo arregla.                                                                 |
-| `pnpm typecheck` | TypeScript, en todos los paquetes.                                                                                           |
-| `pnpm build`     | Compila todo.                                                                                                                |
-| `pnpm db:down`   | Para Postgres, Redis y Caddy sin borrar sus datos. Con `docker compose -f docker-compose.dev.yml down -v` se borran también. |
+| Command          | What it does                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm lint`      | ESLint and format check. `pnpm format` fixes it.                                                                                |
+| `pnpm typecheck` | TypeScript, in every package.                                                                                                   |
+| `pnpm build`     | Compiles everything.                                                                                                            |
+| `pnpm db:down`   | Stops Postgres, Redis and Caddy without deleting their data. `docker compose -f docker-compose.dev.yml down -v` deletes it too. |
 
-### El panel a través de Caddy
+### Language
 
-Como en producción, con el panel y las apps detrás del mismo Caddy. En el `.env`, cambia esta línea, reinicia `pnpm dev` y abre
-`http://launchpad.localhost:8080`:
+Every user-facing text is written in both languages with `tr('español', 'English')`, from
+`packages/shared/src/i18n.ts`. The server uses `LAUNCHPAD_LANG`; tests set it to `es`, because they check the Spanish
+texts.
+
+### The dashboard through Caddy
+
+As in production, with the dashboard and apps behind the same Caddy. In `.env`, change this line, restart `pnpm dev` and
+open `http://launchpad.localhost:8080`:
 
 ```dotenv
 WEB_ORIGIN=http://launchpad.localhost:8080
 ```
 
-### Un webhook sin GitHub
+### A webhook without GitHub
 
-GitHub no llega a tu ordenador. Este script firma y envía una entrega como las suyas. El secreto y el id están en el proyecto,
-en _Webhook de GitHub_ (el id es el final de la _Payload URL_):
+GitHub cannot reach your computer. This script signs and sends a delivery like theirs. The secret and the id are in the
+project, under _GitHub webhook_ (the id is the end of the _Payload URL_):
 
 ```bash
-LP_WEBHOOK_SECRET=<secreto> pnpm --filter @launchpad/api webhook:send -- \
-  --url http://127.0.0.1:4000/api/webhooks/github/<id> --repo usuario/repo --ref refs/heads/main
+LP_WEBHOOK_SECRET=<secret> pnpm --filter @launchpad/api webhook:send -- \
+  --url http://127.0.0.1:4000/api/webhooks/github/<id> --repo user/repo --ref refs/heads/main
 ```
 
-Con `--event ping` envía un ping. Con `--delivery <guid>` repite una entrega.
+With `--event ping` it sends a ping. With `--delivery <guid>` it repeats a delivery.
 
-### Problema conocido de Docker Desktop
+### Known Docker Desktop problem
 
-Si se reinicia el contenedor de Caddy, el puerto 8080 puede dejar de contestar aunque Caddy funcione. Se arregla recreándolo. El
-worker, si está en marcha, le devuelve las rutas en medio minuto:
+If the Caddy container restarts, port 8080 may stop answering even though Caddy works. Recreating it fixes it. The worker,
+if running, gives it its routes back within half a minute:
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d --force-recreate caddy caddy-admin
 ```
 
-## Estructura del repositorio
+## Repository structure
 
 ```text
-apps/api          API (Fastify): sesión, proyectos, webhooks. Valida, guarda y encola trabajos
-apps/worker       Worker: construye, arranca, cambia rutas, copias y alertas. El único que habla con Docker y con Caddy
-apps/web          Panel (React y Vite)
-packages/shared   Reglas, tipos y validación (Zod) comunes a los tres; cifrado
-packages/db       Esquema (Drizzle), migraciones y cliente de PostgreSQL
-infra/caddy       Imagen de Caddy y plantillas de su configuración
-infra/host        Firewall y comprobación de aislamiento de un servidor
-infra/dev         Ayudas para el entorno local
-e2e               Prueba de una instalación completa
+apps/api          API (Fastify): session, projects, webhooks. Validates, stores and queues jobs
+apps/worker       Worker: builds, starts, switches routes, backups and alerts. The only one that talks to Docker and Caddy
+apps/web          Dashboard (React and Vite)
+packages/shared   Rules, types and validation (Zod) common to all three; encryption
+packages/db       Schema (Drizzle), migrations and PostgreSQL client
+infra/caddy       Caddy image and its configuration templates
+infra/host        Firewall and isolation check of a server
+infra/dev         Helpers for the local environment
+e2e               Test of a complete installation
 ```
 
-- Las plantillas `infra/caddy/templates/*.json` se generan: cambia `infra/caddy/generate-templates.mjs` y ejecuta
+- The templates `infra/caddy/templates/*.json` are generated: change `infra/caddy/generate-templates.mjs` and run
   `node infra/caddy/generate-templates.mjs`.
-- Si añades una variable de entorno, va en el `env.ts` de la API o del worker, en
-  [`.env.example`](../.env.example) y en [Configuración](configuration.md).
+- If you add an environment variable, it goes in the API's or worker's `env.ts`, in
+  [`.env.example`](../.env.example) and in [Configuration](configuration.md).
 
 ## Tests
 
-> **Los tests del worker usan el Docker de tu máquina de verdad:** construyen imágenes y crean y borran contenedores, redes y
-> volúmenes. Solo tocan los suyos, pero no los lances en un servidor con Launchpad. Para antes `pnpm dev`: su limpieza
-> automática borraría las imágenes de los tests.
+> **Worker tests use your machine's real Docker:** they build images and create and delete containers, networks and
+> volumes. They only touch their own, but don't run them on a server with Launchpad. Stop `pnpm dev` first: its automatic
+> cleanup would delete the tests' images.
 >
-> Los de la API y el worker **vacían** la base de datos `launchpad_test` y la base 1 de Redis en cada test.
+> API and worker tests **empty** the `launchpad_test` database and Redis database 1 on every test.
 
-| Qué prueba                  | Orden                                   | Qué necesita                                                        |
-| --------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
-| Todo, menos las dos últimas | `pnpm test`                             | `pnpm db:up` y Docker. La primera vez descarga las imágenes base.   |
-| Reglas y cifrado            | `pnpm --filter @launchpad/shared test`  | Nada.                                                               |
-| API                         | `pnpm --filter @launchpad/api test`     | Postgres y Redis.                                                   |
-| Worker                      | `pnpm --filter @launchpad/worker test`  | Postgres, Redis y Docker. Son los más lentos: despliegan de verdad. |
-| Panel, en un navegador      | `pnpm --filter @launchpad/web test:e2e` | Google Chrome. La API está simulada.                                |
-| Una instalación entera      | `pnpm test:instalacion`                 | Una máquina de pruebas con Docker, Internet y el puerto 80 libre.   |
+| What it tests           | Command                                 | What it needs                                                     |
+| ----------------------- | --------------------------------------- | ----------------------------------------------------------------- |
+| All but the last two    | `pnpm test`                             | `pnpm db:up` and Docker. The first time it downloads base images. |
+| Rules and encryption    | `pnpm --filter @launchpad/shared test`  | Nothing.                                                          |
+| API                     | `pnpm --filter @launchpad/api test`     | Postgres and Redis.                                               |
+| Worker                  | `pnpm --filter @launchpad/worker test`  | Postgres, Redis and Docker. The slowest: they really deploy.      |
+| Dashboard, in a browser | `pnpm --filter @launchpad/web test:e2e` | Google Chrome. The API is mocked.                                 |
+| A whole installation    | `pnpm test:instalacion`                 | A test machine with Docker, Internet and port 80 free.            |
 
-Un solo fichero: `pnpm --filter @launchpad/worker exec vitest run test/crash.test.ts`.
+A single file: `pnpm --filter @launchpad/worker exec vitest run test/crash.test.ts`.
 
-Las direcciones de prueba (`DATABASE_URL_TEST` y `REDIS_URL_TEST`) salen del `.env` de la raíz. La estructura de la base de datos
-de pruebas se actualiza sola.
+The test addresses (`DATABASE_URL_TEST` and `REDIS_URL_TEST`) come from the root `.env`. The test database structure is
+updated on its own.
 
-**`pnpm test:instalacion`** sigue los pasos de [install.md](install.md) con el compose de producción: instala, despliega dos apps,
-crea una base de datos, la copia y la restaura, envía un push firmado, vuelve atrás, mata el worker a medio despliegue y lo borra
-todo. Se niega a empezar si hay un `.env` o un Launchpad en la máquina, así que ejecútala en un clon aparte. Con `--conservar` deja
-la instalación en marcha.
+**`pnpm test:instalacion`** follows the steps of [install.md](install.md) with the production compose file: installs,
+deploys two apps, creates a database, backs it up and restores it, sends a signed push, rolls back, kills the worker in
+the middle of a deploy and removes everything. It refuses to start if there is a `.env` or a Launchpad on the machine, so
+run it in a separate clone. With `--conservar` it leaves the installation running.
 
-El CI ejecuta todo esto en cada pull request y en cada push a `main`, en x86_64 y en ARM64 (las del panel, solo en x86_64).
+CI runs all of this on every pull request and every push to `main`, on x86_64 and ARM64 (the dashboard ones, only on
+x86_64).
 
-### Tests que no se ejecutan solos
+### Tests that don't run on their own
 
-**Aislamiento entre redes.** Docker Desktop no lo aplica, y esos tests se saltan. Para ejecutarlos en Windows o macOS, usa un Docker
-de Linux dentro de un contenedor:
+**Isolation between networks.** Docker Desktop does not apply it, and those tests are skipped. To run them on Windows or
+macOS, use a Linux Docker inside a container:
 
 ```bash
 docker run -d --privileged --name lp-dind -e DOCKER_TLS_CERTDIR= \
@@ -129,75 +136,76 @@ unset DOCKER_HOST
 docker rm -f -v lp-dind
 ```
 
-Ese Docker escucha sin contraseña: solo en `127.0.0.1` y solo mientras dure la prueba. Del mismo modo se ejecuta
-`infra/dev/same-vm-db-check.sh`, que enseña a qué bases de datos del propio servidor llega una app, con y sin las reglas del
-firewall; las órdenes están al principio del fichero.
+That Docker listens without a password: only on `127.0.0.1` and only while the test lasts. `infra/dev/same-vm-db-check.sh`
+is run the same way; it shows which of the server's own databases an app can reach, with and without the firewall rules;
+the commands are at the top of the file.
 
-**Un repositorio privado real.** Con un token de solo lectura en el `.env` (`LP_TEST_GITHUB_TOKEN`) y el repo en
-`LP_TEST_PRIVATE_REPO=usuario/repo`:
+**A real private repository.** With a read-only token in `.env` (`LP_TEST_GITHUB_TOKEN`) and the repo in
+`LP_TEST_PRIVATE_REPO=user/repo`:
 
 ```bash
 pnpm --filter @launchpad/worker exec vitest run test/private-repo.test.ts
 ```
 
-**Una base de datos externa**, por Internet:
+**An external database**, over the Internet:
 
 ```bash
-LP_TEST_EXTERNAL_DATABASE_URL='postgres://usuario:clave@host:5432/bd' \
+LP_TEST_EXTERNAL_DATABASE_URL='postgres://user:password@host:5432/db' \
   pnpm --filter @launchpad/worker exec vitest run test/external-db.test.ts
 ```
 
-### Un certificado de pruebas desde tu ordenador
+### A test certificate from your computer
 
-Para probar cambios en el HTTPS sin servidor. Hace falta un dominio en Cloudflare y su [token](install.md#2-dns-y-token-de-cloudflare);
-no cambia tus registros: Caddy crea uno temporal y lo borra.
+To try HTTPS changes without a server. You need a domain on Cloudflare and its
+[token](install.md#2-dns-and-cloudflare-token); it does not change your records: Caddy creates a temporary one and deletes
+it.
 
-1. En el `.env`:
+1. In `.env`:
 
    ```dotenv
    LP_TLS_MODE=staging
    LP_BASE_DOMAIN=example.com
-   LP_ACME_EMAIL=tu-correo@example.com
-   CLOUDFLARE_API_TOKEN=<el token>
+   LP_ACME_EMAIL=your-email@example.com
+   CLOUDFLARE_API_TOKEN=<the token>
    ```
 
-2. Recrea Caddy y espera a `certificate obtained successfully`:
+2. Recreate Caddy and wait for `certificate obtained successfully`:
 
    ```bash
    docker compose -f docker-compose.dev.yml up -d --build --force-recreate caddy caddy-admin
    docker logs -f launchpad-caddy 2>&1 | grep -Ei 'obtain|certificate|error'
    ```
 
-3. Compruébalo. Deberías ver `*.example.com` y un emisor con `(STAGING)`:
+3. Check it. You should see `*.example.com` and an issuer with `(STAGING)`:
 
    ```bash
-   echo | openssl s_client -connect 127.0.0.1:8443 -servername prueba.example.com 2>/dev/null \
+   echo | openssl s_client -connect 127.0.0.1:8443 -servername test.example.com 2>/dev/null \
      | openssl x509 -noout -subject -issuer
    ```
 
-Para volver, quita esas líneas y recrea Caddy otra vez. Al repetir la prueba, Let's Encrypt puede reutilizar la autorización anterior
-y emitir sin crear el registro.
+To go back, remove those lines and recreate Caddy again. When repeating the test, Let's Encrypt may reuse the previous
+authorization and issue without creating the record.
 
-## Añadir una migración
+## Adding a migration
 
-1. Cambia `packages/db/src/schema.ts`.
-2. Genera el SQL, con un nombre que diga qué hace:
+1. Change `packages/db/src/schema.ts`.
+2. Generate the SQL, with a name that says what it does:
 
    ```bash
-   pnpm db:generate --name limite_de_disco
+   pnpm db:generate --name disk_limit
    ```
 
-   Crea `packages/db/drizzle/NNNN_limite_de_disco.sql` y actualiza la carpeta `meta`. Sube los dos.
+   It creates `packages/db/drizzle/NNNN_disk_limit.sql` and updates the `meta` folder. Commit both.
 
-3. **Lee el SQL.** Drizzle no sabe si una columna nueva obligatoria necesita un valor para las filas que ya existen.
-4. Aplícala con `pnpm db:migrate`. Deberías ver `Migraciones aplicadas`.
-5. Pasa los tests: la aplican también a su base de datos.
+3. **Read the SQL.** Drizzle does not know whether a new required column needs a value for existing rows.
+4. Apply it with `pnpm db:migrate`. You should see `Migrations applied` (or the Spanish text, depending on your language).
+5. Run the tests: they also apply it to their database.
 
-Reglas:
+Rules:
 
-- **No cambies una migración publicada.** Haz otra: en las instalaciones que ya la tienen, no se vuelve a ejecutar.
-- **La versión anterior tiene que funcionar con el esquema nuevo.** De eso depende poder
-  [volver atrás](update.md#5-volver-a-la-versión-anterior) sin restaurar la base de datos. Añade primero; borra o renombra en una
-  versión posterior. Si no hay más remedio, dilo en el [CHANGELOG](../CHANGELOG.md).
-- **Un secreto nuevo** va cifrado, en una columna acabada en `_enc`, y se añade a la lista de `apps/api/src/key-rotation.ts`. Un test
-  falla si se te olvida.
+- **Don't change a published migration.** Make another: installations that already have it won't run it again.
+- **The previous version has to work with the new schema.** Being able to
+  [go back](update.md#5-go-back-to-the-previous-version) without restoring the database depends on it. Add first; delete
+  or rename in a later version. If there is no choice, say so in the [CHANGELOG](../CHANGELOG.md).
+- **A new secret** is stored encrypted, in a column ending in `_enc`, and added to the list in
+  `apps/api/src/key-rotation.ts`. A test fails if you forget.
